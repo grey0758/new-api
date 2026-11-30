@@ -100,7 +100,7 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 	var streamErr *types.NewAPIError
 	modelName := responsesStreamModelName(info)
 	channelID := responsesStreamChannelID(info)
-	krillStream := isKrillResponsesStream(c, info)
+	krillStream := IsKrillResponsesRequest(c, info)
 	krillTerminal := false
 
 	guardStream := true
@@ -287,7 +287,8 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 	return usage, nil
 }
 
-func isKrillResponsesStream(c *gin.Context, info *relaycommon.RelayInfo) bool {
+// IsKrillResponsesRequest identifies the native Responses endpoints used for Krill.
+func IsKrillResponsesRequest(c *gin.Context, info *relaycommon.RelayInfo) bool {
 	if info == nil || info.ChannelMeta == nil || info.RelayMode != relayconstant.RelayModeResponses ||
 		c.Request.URL.Path != "/v1/responses" {
 		return false
@@ -318,9 +319,15 @@ func isKrillStreamDisconnect(err *types.NewAPIError) bool {
 		return true
 	}
 	upstream, ok := err.RelayError.(types.OpenAIError)
-	return ok && (upstream.Code == nil || upstream.Code == "") &&
-		(upstream.Type == "upstream_error" || upstream.Type == "server_error" || upstream.Type == "error") &&
-		upstream.Message == krillUnexpectedStreamEndMessage
+	if !ok || (upstream.Type != "upstream_error" && upstream.Type != "server_error" && upstream.Type != "error") {
+		return false
+	}
+	switch upstream.Code {
+	case nil, "", "upstream_error", "server_error":
+		return upstream.Message == krillStreamDisconnectMessage || upstream.Message == krillUnexpectedStreamEndMessage
+	default:
+		return false
+	}
 }
 
 func sendKrillStreamDisconnect(c *gin.Context, info *relaycommon.RelayInfo) error {

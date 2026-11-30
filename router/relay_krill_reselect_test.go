@@ -29,6 +29,7 @@ func TestKrillTextReselectPreservesUpstreamStatus(t *testing.T) {
 	const (
 		centralURL    = "http://sub2api-krill:8080"
 		backupURL     = "http://backup.invalid"
+		directURL     = "https://api.kbsfdxc.net/codex"
 		modelName     = "gpt-4o-mini"
 		tokenKey      = "krillreselectfixture"
 		responsesPath = "/v1/responses"
@@ -51,6 +52,8 @@ func TestKrillTextReselectPreservesUpstreamStatus(t *testing.T) {
 	success47 := route{channelID: 47, baseURL: backupURL, status: 200}
 	busy47 := route{channelID: 47, baseURL: backupURL, status: 503, code: "server_busy"}
 	noRoute47 := route{channelID: 47, baseURL: backupURL, status: 404, message: "no route available for the requested model"}
+	confirmedNoRoute47 := route{channelID: 47, baseURL: directURL, status: 404, message: "no route available for the requested model"}
+	other404AtDirect47 := route{channelID: 47, baseURL: directURL, status: 404, message: "fixture endpoint missing"}
 	unknown404At47 := route{channelID: 47, baseURL: backupURL, status: 404, message: "fixture endpoint missing"}
 	cooling85 := route{channelID: 85, baseURL: centralURL, cooling: true}
 	other503 := route{channelID: 86, baseURL: centralURL, status: 503}
@@ -77,6 +80,10 @@ func TestKrillTextReselectPreservesUpstreamStatus(t *testing.T) {
 		{"both central channels unavailable before backup route failure", responsesPath, []route{unavailable85, unavailable84, noRoute47}, false, []int{85, 84, 47}, 503},
 		{"central 85 routing hold and unavailable backup route", responsesPath, []route{unavailable85, noRoute47}, true, []int{85, 47}, 503},
 		{"backup route failure preserves central bad gateway", responsesPath, []route{badGateway84, noRoute47}, false, []int{84, 47}, 502},
+		{"confirmed direct route exhausted", responsesPath, []route{noRoute85, confirmedNoRoute47}, true, []int{85, 47}, 404},
+		{"confirmed direct chat route exhausted", chatPath, []route{confirmedNoRoute47}, false, []int{47}, 404},
+		{"confirmed direct route preserves central bad gateway", responsesPath, []route{badGateway84, confirmedNoRoute47}, false, []int{84, 47}, 502},
+		{"other direct 404 keeps existing behavior", responsesPath, []route{other404AtDirect47}, false, []int{47}, 500},
 		{"central and legacy model 404 without 5xx", responsesPath, []route{noRoute85, noRoute47}, true, []int{85, 47}, 500},
 		{"unrelated fallback 404 keeps existing behavior", responsesPath, []route{unavailable85, unknown404At47}, true, []int{85, 47}, 500},
 		{"central 85 still settles only successful backup", responsesPath, []route{unavailable85, success47}, true, []int{85, 47}, 200},
@@ -166,6 +173,10 @@ func TestKrillTextReselectPreservesUpstreamStatus(t *testing.T) {
 			require.Equal(t, tc.wantAttempts, attempts)
 			require.Equal(t, tc.want, response.Code, response.Body.String())
 			require.NotContains(t, response.Body.String(), "fixture private message")
+			if tc.want == http.StatusNotFound {
+				require.Contains(t, response.Body.String(), "no route available for the requested model")
+				require.Contains(t, response.Body.String(), `"code":"model_not_found"`)
+			}
 
 			requestID := response.Header().Get(common.RequestIdKey)
 			require.NotEmpty(t, requestID)

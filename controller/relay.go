@@ -124,7 +124,13 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 				// A committed Responses stream already reported this failure in-band.
 				return
 			}
-			newAPIError = sanitizeRelayErrorForUser(c, newAPIError)
+			if reselectResponseCode == http.StatusNotFound {
+				newAPIError = types.WithOpenAIError(types.OpenAIError{
+					Type: "invalid_request_error", Code: "model_not_found", Message: krillModelRouteUnavailable,
+				}, http.StatusNotFound)
+			} else {
+				newAPIError = sanitizeRelayErrorForUser(c, newAPIError)
+			}
 			newAPIError.SetMessage(common.MessageWithRequestId(newAPIError.Error(), requestId))
 			switch relayFormat {
 			case types.RelayFormatOpenAIRealtime:
@@ -314,18 +320,22 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			if channelErr != nil {
 				logger.LogError(c, channelErr.Error())
 				newAPIError = channelErr
-				if krillUnavailableStatus != 0 && !c.Writer.Written() &&
-					c.Request.Context().Err() == nil &&
+				if krillTextEndpoint && !c.Writer.Written() && c.Request.Context().Err() == nil &&
 					(errors.Is(channelErr, errNoAvailableRelayChannel) || errors.Is(channelErr, model.ErrNoUntriedChannel)) {
 					// Keep the selection error for observability and billing.
 					if last := relayInfo.LastError; last != nil {
 						switch {
-						case last.StatusCode == http.StatusBadGateway || last.StatusCode == http.StatusServiceUnavailable:
+						case krillUnavailableStatus != 0 &&
+							(last.StatusCode == http.StatusBadGateway || last.StatusCode == http.StatusServiceUnavailable):
 							reselectResponseCode = last.StatusCode
 						case last.StatusCode == http.StatusNotFound &&
 							common.GetContextKeyInt(c, constant.ContextKeyChannelId) == 47 &&
-							strings.Contains(strings.ToLower(last.Error()), "no route available for the requested model"):
-							reselectResponseCode = krillUnavailableStatus
+							strings.Contains(strings.ToLower(last.Error()), krillModelRouteUnavailable):
+							if krillUnavailableStatus != 0 {
+								reselectResponseCode = krillUnavailableStatus
+							} else if strings.TrimRight(common.GetContextKeyString(c, constant.ContextKeyChannelBaseUrl), "/") == "https://api.kbsfdxc.net/codex" {
+								reselectResponseCode = http.StatusNotFound
+							}
 						}
 					}
 				}
@@ -421,6 +431,8 @@ var upgrader = websocket.Upgrader{
 }
 
 const relayChannelSelectionCycles = 2
+
+const krillModelRouteUnavailable = "no route available for the requested model"
 
 const unsupportedChannelEndpointCode types.ErrorCode = "unsupported_channel_endpoint"
 

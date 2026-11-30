@@ -140,6 +140,10 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 
 		if httpResp.StatusCode != http.StatusOK {
 			newAPIError = service.RelayErrorHandler(c.Request.Context(), httpResp, false)
+			if isKrillHTTPToolValidationError(c, info, newAPIError) {
+				types.ErrOptionWithPreserveUserError()(newAPIError)
+				return newAPIError
+			}
 			// reset status code 重置状态码
 			service.ResetStatusCode(newAPIError, statusCodeMappingStr)
 			return newAPIError
@@ -178,6 +182,23 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 	}
 	persistRelayResponseRef(c, info)
 	return nil
+}
+
+func isKrillHTTPToolValidationError(c *gin.Context, info *relaycommon.RelayInfo, err *types.NewAPIError) bool {
+	if err.StatusCode != http.StatusBadRequest || !openai.IsKrillResponsesRequest(c, info) || info.ChannelId == 47 {
+		return false
+	}
+	upstream, ok := err.RelayError.(types.OpenAIError)
+	if !ok || upstream.Type != "invalid_request_error" {
+		return false
+	}
+	switch upstream.Message {
+	case "function_call_output requires call_id on HTTP requests; continuation via previous_response_id is only supported on Responses WebSocket v2",
+		"function_call_output requires item_reference ids matching each call_id on HTTP requests; continuation via previous_response_id is only supported on Responses WebSocket v2":
+		return true
+	default:
+		return false
+	}
 }
 
 func persistRelayResponseRef(c *gin.Context, info *relaycommon.RelayInfo) {
