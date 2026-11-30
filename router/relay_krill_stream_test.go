@@ -84,6 +84,9 @@ func TestKrillResponsesStreamSettlementAndFailover(t *testing.T) {
 		{"85 client cancels without failure", 85, privateURL, partial, false, false, partial, false, "response.output_text.delta"},
 		{"47 disconnect after output", 47, directURL, partial, false, true, "", false, ""},
 		{"47 read failure after output", 47, directURL, partial, false, true, "", true, ""},
+		{"47 idle timeout after output", 47, directURL, partial, false, true, "", false, ""},
+		{"84 idle timeout after output", 84, privateURL, partial, false, true, "", false, ""},
+		{"85 idle timeout after output", 85, privateURL, partial, false, true, "", false, ""},
 		{"85 disconnect before output", 85, privateURL, failed, true, false, completed, false, ""},
 		{"47 disconnect before output", 47, directURL, "", true, false, completed, false, ""},
 		{"85 completed", 85, privateURL, partial + completed, false, false, partial + completed, false, ""},
@@ -100,6 +103,10 @@ func TestKrillResponsesStreamSettlementAndFailover(t *testing.T) {
 			originalChannelID := primary.Id
 			require.NoError(t, model.DB.Model(primary).Update("id", tc.primaryID).Error)
 			require.NoError(t, model.DB.Model(&model.Ability{}).Where("channel_id = ?", originalChannelID).Update("channel_id", tc.primaryID).Error)
+			idleTimeout := strings.Contains(tc.name, "idle timeout")
+			if idleTimeout {
+				require.NoError(t, model.DB.Model(primary).Update("settings", `{"responses_stream_idle_timeout_seconds":1}`).Error)
+			}
 			backup := createRelayTestChannel(t, "backup-fixture", backupURL, 100, 100, modelName)
 			createRelayTestUserAndToken(t, 1, tokenKey)
 			var user model.User
@@ -124,6 +131,13 @@ func TestKrillResponsesStreamSettlementAndFailover(t *testing.T) {
 					body = completed
 				}
 				var reader io.Reader = strings.NewReader(body)
+				if idleTimeout && req.URL.Host != "backup.invalid" {
+					pipeReader, pipeWriter := io.Pipe()
+					t.Cleanup(func() { _ = pipeWriter.Close() })
+					go func() { _, _ = io.WriteString(pipeWriter, body) }()
+					return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}},
+						Body: pipeReader}, nil
+				}
 				if tc.readError && req.URL.Host != "backup.invalid" {
 					reader = io.MultiReader(reader, iotest.ErrReader(io.ErrUnexpectedEOF))
 				}
@@ -186,6 +200,9 @@ func TestKrillResponsesStreamSettlementAndFailover(t *testing.T) {
 				require.Equal(t, tc.primaryID, failure[0].ChannelId)
 				require.Contains(t, failure[0].Other, `"error_code":"responses_stream_incomplete"`)
 				require.Contains(t, failure[0].Other, `"status_code":502`)
+				if idleTimeout {
+					require.Contains(t, failure[0].Content, "end=timeout")
+				}
 			} else {
 				require.Len(t, consumption, 1)
 				require.Positive(t, consumption[0].Quota)

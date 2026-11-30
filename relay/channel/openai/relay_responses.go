@@ -248,7 +248,8 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 			return nil, krillStreamDisconnectError(info)
 		}
 		if streamErr == nil && c.Request.Context().Err() == nil && (info.StreamStatus.EndReason == relaycommon.StreamEndReasonEOF ||
-			info.StreamStatus.EndReason == relaycommon.StreamEndReasonScannerErr) {
+			info.StreamStatus.EndReason == relaycommon.StreamEndReasonScannerErr ||
+			info.StreamStatus.EndReason == relaycommon.StreamEndReasonTimeout) {
 			if err := sendKrillStreamDisconnect(c, info); err != nil {
 				logger.LogError(c, "failed to encode Krill stream failure: "+err.Error())
 			}
@@ -298,8 +299,7 @@ func IsKrillResponsesRequest(c *gin.Context, info *relaycommon.RelayInfo) bool {
 	case 47:
 		return usesKrillCodexHistoryCompatibility(info)
 	case 84, 85:
-		return baseURL == "http://sub2api-krill:8080" || baseURL == "https://sub2api.9gpt.net" ||
-			baseURL == "https://sub2api.opencodex.uk"
+		return isKrillSub2APIBaseURL(baseURL)
 	default:
 		return false
 	}
