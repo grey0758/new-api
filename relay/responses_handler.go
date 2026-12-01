@@ -185,7 +185,7 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 }
 
 func isKrillHTTPToolValidationError(c *gin.Context, info *relaycommon.RelayInfo, err *types.NewAPIError) bool {
-	if err.StatusCode != http.StatusBadRequest || !openai.IsKrillResponsesRequest(c, info) || info.ChannelId == 47 {
+	if err.StatusCode != http.StatusBadRequest || !openai.IsKrillResponsesRequest(c, info) {
 		return false
 	}
 	upstream, ok := err.RelayError.(types.OpenAIError)

@@ -40,7 +40,7 @@ func TestKrillChatReasoningEffort(t *testing.T) {
 		{"85 preserves absent", 85, central, true, modelID, "", ""},
 		{"other model preserves none", 84, central, true, "gpt-4o-mini", "none", "none"},
 		{"other provider preserves none", 84, "https://other.invalid", true, modelID, "none", "none"},
-		{"direct 47 preserves none", 47, direct, true, modelID, "none", "none"},
+		{"direct 47 explicit none", 47, direct, true, modelID, "none", "low"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			setupRelayRouterTestDB(t)

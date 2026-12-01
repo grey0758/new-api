@@ -51,6 +51,7 @@ func TestKrillTextReselectPreservesUpstreamStatus(t *testing.T) {
 	noRoute85 := route{channelID: 85, baseURL: centralURL, status: 404, message: "no route available for the requested model"}
 	success47 := route{channelID: 47, baseURL: backupURL, status: 200}
 	busy47 := route{channelID: 47, baseURL: backupURL, status: 503, code: "server_busy"}
+	noRoute84 := route{channelID: 84, baseURL: centralURL, status: 404, message: "no route available for the requested model"}
 	noRoute47 := route{channelID: 47, baseURL: backupURL, status: 404, message: "no route available for the requested model"}
 	confirmedNoRoute47 := route{channelID: 47, baseURL: directURL, status: 404, message: "no route available for the requested model"}
 	other404AtDirect47 := route{channelID: 47, baseURL: directURL, status: 404, message: "fixture endpoint missing"}
@@ -75,11 +76,14 @@ func TestKrillTextReselectPreservesUpstreamStatus(t *testing.T) {
 		{"backup busy outside Krill keeps existing behavior", responsesPath, []route{other503, busy47}, true, []int{86, 47}, 500},
 		{"other origin keeps existing behavior", responsesPath, []route{wrongOrigin85, noRoute47}, false, []int{85, 47}, 500},
 		{"central 85 alone with exhausted channels", responsesPath, []route{unavailable85}, true, []int{85}, 503},
-		{"three attempts with database selection", responsesPath, []route{noRoute85, unavailable84, noRoute47}, false, []int{85, 84, 47}, 503},
-		{"three attempts with cached selection", responsesPath, []route{noRoute85, unavailable84, noRoute47}, true, []int{85, 84, 47}, 503},
-		{"both central channels unavailable before backup route failure", responsesPath, []route{unavailable85, unavailable84, noRoute47}, false, []int{85, 84, 47}, 503},
-		{"central 85 routing hold and unavailable backup route", responsesPath, []route{unavailable85, noRoute47}, true, []int{85, 47}, 503},
-		{"backup route failure preserves central bad gateway", responsesPath, []route{badGateway84, noRoute47}, false, []int{84, 47}, 502},
+		{"three attempts with database selection", responsesPath, []route{noRoute85, unavailable84, confirmedNoRoute47}, false, []int{85, 84, 47}, 503},
+		{"three attempts with cached selection", responsesPath, []route{noRoute85, unavailable84, confirmedNoRoute47}, true, []int{85, 84, 47}, 503},
+		{"both central channels unavailable before backup route failure", responsesPath, []route{unavailable85, unavailable84, confirmedNoRoute47}, false, []int{85, 84, 47}, 503},
+		{"central 85 routing hold and unavailable backup route", responsesPath, []route{unavailable85, confirmedNoRoute47}, true, []int{85, 47}, 503},
+		{"backup route failure preserves central bad gateway", responsesPath, []route{badGateway84, confirmedNoRoute47}, false, []int{84, 47}, 502},
+		{"confirmed central 84 route exhausted", responsesPath, []route{noRoute84}, true, []int{84}, 404},
+		{"confirmed central 85 chat route exhausted", chatPath, []route{noRoute85}, false, []int{85}, 404},
+		{"direct outage before confirmed central route exhaustion", responsesPath, []route{{channelID: 47, baseURL: directURL, status: 502}, noRoute84}, true, []int{47, 84}, 502},
 		{"confirmed direct route exhausted", responsesPath, []route{noRoute85, confirmedNoRoute47}, true, []int{85, 47}, 404},
 		{"confirmed direct chat route exhausted", chatPath, []route{confirmedNoRoute47}, false, []int{47}, 404},
 		{"confirmed direct route preserves central bad gateway", responsesPath, []route{badGateway84, confirmedNoRoute47}, false, []int{84, 47}, 502},
@@ -87,9 +91,9 @@ func TestKrillTextReselectPreservesUpstreamStatus(t *testing.T) {
 		{"central and legacy model 404 without 5xx", responsesPath, []route{noRoute85, noRoute47}, true, []int{85, 47}, 500},
 		{"unrelated fallback 404 keeps existing behavior", responsesPath, []route{unavailable85, unknown404At47}, true, []int{85, 47}, 500},
 		{"central 85 still settles only successful backup", responsesPath, []route{unavailable85, success47}, true, []int{85, 47}, 200},
-		{"chat model route failure and exhausted backup", chatPath, []route{{channelID: 85, baseURL: centralURL, status: 502}, unavailable84, noRoute47}, false, []int{85, 84, 47}, 503},
-		{"chat model cooldown and exhausted backup", chatPath, []route{unavailable85, unavailable84, noRoute47}, true, []int{85, 84, 47}, 503},
-		{"chat backup route failure preserves central bad gateway", chatPath, []route{badGateway84, noRoute47}, false, []int{84, 47}, 502},
+		{"chat model route failure and exhausted backup", chatPath, []route{{channelID: 85, baseURL: centralURL, status: 502}, unavailable84, confirmedNoRoute47}, false, []int{85, 84, 47}, 503},
+		{"chat model cooldown and exhausted backup", chatPath, []route{unavailable85, unavailable84, confirmedNoRoute47}, true, []int{85, 84, 47}, 503},
+		{"chat backup route failure preserves central bad gateway", chatPath, []route{badGateway84, confirmedNoRoute47}, false, []int{84, 47}, 502},
 		{"chat unrelated fallback 404 keeps existing behavior", chatPath, []route{unavailable85, unknown404At47}, true, []int{85, 47}, 500},
 		{"chat available backup settles once", chatPath, []route{unavailable85, unavailable84, success47}, true, []int{85, 84, 47}, 200},
 		{"legacy completions keeps existing behavior", "/v1/completions", []route{unavailable84}, false, []int{84}, 500},

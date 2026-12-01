@@ -40,7 +40,11 @@ func usesKrillCodexHistoryCompatibility(info *relaycommon.RelayInfo) bool {
 	if info == nil || info.ChannelMeta == nil || info.RelayMode != relayconstant.RelayModeResponses {
 		return false
 	}
-	u, err := url.Parse(info.ChannelBaseUrl)
+	return isKrillCodexBaseURL(info.ChannelBaseUrl)
+}
+
+func isKrillCodexBaseURL(baseURL string) bool {
+	u, err := url.Parse(baseURL)
 	if err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return false
 	}

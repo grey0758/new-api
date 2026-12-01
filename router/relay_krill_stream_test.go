@@ -52,6 +52,8 @@ func TestKrillResponsesStreamSettlementAndFailover(t *testing.T) {
 		failed     = "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"error\":{\"code\":\"upstream_stream_incomplete\",\"message\":\"Upstream response ended before a terminal event\"}}}\n\n"
 		generic    = "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"error\":{\"message\":\"The response stream ended unexpectedly. Please try again.\"}}}\n\n"
 		serverEnd  = "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"error\":{\"type\":\"server_error\",\"code\":\"server_error\",\"message\":\"Upstream response ended before a terminal event\"}}}\n\n"
+		customEnd  = "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"error\":{\"type\":\"api_error\",\"code\":\"stream_error\",\"message\":\"The response stream ended unexpectedly. Please try again.\"}}}\n\n"
+		topLevel   = "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"code\":\"stream_error\",\"message\":\"The response stream ended unexpectedly. Please try again.\"}}\n\n"
 		completed  = "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":13,\"output_tokens\":5,\"total_tokens\":18}}}\n\n"
 		incomplete = "event: response.incomplete\ndata: {\"type\":\"response.incomplete\",\"response\":{\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"max_output_tokens\"}}}\n\n"
 	)
@@ -70,6 +72,12 @@ func TestKrillResponsesStreamSettlementAndFailover(t *testing.T) {
 		{"84 private endpoint failure", 84, privateURL, partial + failed, false, true, partial + failed, false, ""},
 		{"47 generic termination", 47, directURL, partial + generic, false, true, partial + generic, false, ""},
 		{"84 generic termination and client disconnect", 84, privateURL, partial + generic, false, true, partial + generic, false, "response.failed"},
+		{"47 generic message under provider code", 47, directURL, partial + customEnd, false, true, partial + customEnd, false, ""},
+		{"84 generic message under provider code", 84, privateURL, partial + customEnd, false, true, partial + customEnd, false, ""},
+		{"85 generic message under provider code", 85, privateURL, partial + customEnd, false, true, partial + customEnd, false, "response.failed"},
+		{"85 top level interruption after output", 85, privateURL, partial + topLevel, false, true, "", false, ""},
+		{"84 top level interruption before output", 84, privateURL, topLevel, true, false, completed, false, ""},
+		{"85 other provider keeps its terminal behavior", 85, "https://other.invalid", partial + customEnd, false, false, partial + customEnd, false, ""},
 		{"84 canonical termination with server code", 84, privateURL, partial + serverEnd, false, true, partial + serverEnd, false, ""},
 		{"85 canonical termination and client disconnect", 85, privateURL, partial + serverEnd, false, true, partial + serverEnd, false, "response.failed"},
 		{"47 canonical termination with server code", 47, directURL, partial + serverEnd, false, true, partial + serverEnd, false, ""},

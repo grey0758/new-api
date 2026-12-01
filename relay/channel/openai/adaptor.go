@@ -1075,7 +1075,7 @@ func (a *Adaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, request
 		return channel.DoWssRequest(a, c, info, requestBody)
 	} else {
 		if info.RelayMode == relayconstant.RelayModeChatCompletions && c.Request.URL.Path == "/v1/chat/completions" &&
-			(info.ChannelId == 84 || info.ChannelId == 85) && isKrillSub2APIBaseURL(info.ChannelBaseUrl) &&
+			IsKrillChannel(info.ChannelId, info.ChannelBaseUrl) &&
 			info.UpstreamModelName == "gpt-6.1-sol" {
 			var err error
 			requestBody, err = normalizeKrillChatEffort(requestBody)

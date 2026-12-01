@@ -17,6 +17,7 @@ import (
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay"
+	"github.com/QuantumNous/new-api/relay/channel/openai"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
@@ -307,6 +308,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	krillTextEndpoint := (relayFormat == types.RelayFormatOpenAIResponses && c.Request.URL.Path == "/v1/responses") ||
 		(relayFormat == types.RelayFormatOpenAI && c.Request.URL.Path == "/v1/chat/completions")
 	var krillUnavailableStatus int
+	var lastKrillModelRoute bool
 
 	for cycle := 0; cycle < maxRelayChannelSelectionCycles(c, relayInfo); cycle++ {
 		if cycle > 0 {
@@ -328,13 +330,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 						case krillUnavailableStatus != 0 &&
 							(last.StatusCode == http.StatusBadGateway || last.StatusCode == http.StatusServiceUnavailable):
 							reselectResponseCode = last.StatusCode
-						case last.StatusCode == http.StatusNotFound &&
-							common.GetContextKeyInt(c, constant.ContextKeyChannelId) == 47 &&
-							strings.Contains(strings.ToLower(last.Error()), krillModelRouteUnavailable):
+						case lastKrillModelRoute:
+							reselectResponseCode = http.StatusNotFound
 							if krillUnavailableStatus != 0 {
 								reselectResponseCode = krillUnavailableStatus
-							} else if strings.TrimRight(common.GetContextKeyString(c, constant.ContextKeyChannelBaseUrl), "/") == "https://api.kbsfdxc.net/codex" {
-								reselectResponseCode = http.StatusNotFound
 							}
 						}
 					}
@@ -390,9 +389,12 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			newAPIError = service.NormalizeViolationFeeError(newAPIError)
 			relayInfo.LastError = newAPIError
 			// The first attempt uses the URL selected by the distributor.
-			if krillTextEndpoint && (channel.Id == 84 || channel.Id == 85) &&
-				common.GetContextKeyString(c, constant.ContextKeyChannelBaseUrl) == "http://sub2api-krill:8080" &&
-				(newAPIError.StatusCode == http.StatusBadGateway || newAPIError.StatusCode == http.StatusServiceUnavailable) {
+			krillAttempt := krillTextEndpoint && openai.IsKrillChannel(channel.Id,
+				common.GetContextKeyString(c, constant.ContextKeyChannelBaseUrl))
+			lastKrillModelRoute = krillAttempt && newAPIError.StatusCode == http.StatusNotFound &&
+				(newAPIError.GetErrorCode() == types.ErrorCodeModelNotFound ||
+					strings.Contains(strings.ToLower(newAPIError.Error()), krillModelRouteUnavailable))
+			if krillAttempt && (newAPIError.StatusCode == http.StatusBadGateway || newAPIError.StatusCode == http.StatusServiceUnavailable) {
 				krillUnavailableStatus = newAPIError.StatusCode
 			}
 			if relayInfo.IsOuterToolsStream() && c.Request.Context().Err() != nil {

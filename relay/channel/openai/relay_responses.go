@@ -181,6 +181,19 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 			return
 		}
 
+		if krillStream && !completed && !krillTerminal && streamResponse.Type == "error" {
+			if disconnect := krillTopLevelStreamDisconnect(data); disconnect != nil {
+				streamErr = disconnect
+				if c.Writer.Written() {
+					if err := sendKrillStreamDisconnect(c, info); err != nil {
+						logger.LogError(c, "failed to encode Krill stream failure: "+err.Error())
+					}
+				}
+				sr.Stop(streamErr)
+				return
+			}
+		}
+
 		if isResponsesStreamFatalEvent(streamResponse) {
 			streamErr = responsesStreamFatalEventNewAPIError(streamResponse)
 			service.RecordResponsesStreamGuard(c, modelName)
@@ -294,15 +307,7 @@ func IsKrillResponsesRequest(c *gin.Context, info *relaycommon.RelayInfo) bool {
 		c.Request.URL.Path != "/v1/responses" {
 		return false
 	}
-	baseURL := strings.TrimRight(info.ChannelBaseUrl, "/")
-	switch info.ChannelId {
-	case 47:
-		return usesKrillCodexHistoryCompatibility(info)
-	case 84, 85:
-		return isKrillSub2APIBaseURL(baseURL)
-	default:
-		return false
-	}
+	return IsKrillChannel(info.ChannelId, info.ChannelBaseUrl)
 }
 
 func krillStreamDisconnectError(info *relaycommon.RelayInfo) *types.NewAPIError {
@@ -312,22 +317,50 @@ func krillStreamDisconnectError(info *relaycommon.RelayInfo) *types.NewAPIError 
 }
 
 func isKrillStreamDisconnect(err *types.NewAPIError) bool {
-	if err == nil {
+	if err == nil || service.IsClientRequestValidationError(err) || service.IsRequestScopedUpstreamRejectionError(err) {
 		return false
-	}
-	if err.GetErrorCode() == krillStreamDisconnectCode {
-		return true
 	}
 	upstream, ok := err.RelayError.(types.OpenAIError)
-	if !ok || (upstream.Type != "upstream_error" && upstream.Type != "server_error" && upstream.Type != "error") {
+	if !ok {
 		return false
 	}
-	switch upstream.Code {
-	case nil, "", "upstream_error", "server_error":
-		return upstream.Message == krillStreamDisconnectMessage || upstream.Message == krillUnexpectedStreamEndMessage
-	default:
-		return false
+	code := string(err.GetErrorCode())
+	if code == krillStreamDisconnectCode || code == "upstream_stream_read_error" {
+		return true
 	}
+	// The interruption text is stable even when an upstream uses a custom
+	// error type or code. Keep explicit capacity, quota and auth errors distinct.
+	for _, label := range []string{code, upstream.Type} {
+		switch strings.ToLower(strings.TrimSpace(label)) {
+		case "server_busy", "overloaded", "overloaded_error", "model_cooldown", "rate_limit_exceeded", "rate_limit_error",
+			"insufficient_quota", "insufficient_balance", "invalid_api_key", "authentication_error",
+			"permission_denied", "model_not_found":
+			return false
+		}
+	}
+	message := strings.TrimSpace(upstream.Message)
+	return message == krillStreamDisconnectMessage || message == krillUnexpectedStreamEndMessage
+}
+
+// A Responses endpoint can send its error at the top level, either as a
+// nested error object or as code/message fields on the event itself.
+func krillTopLevelStreamDisconnect(data string) *types.NewAPIError {
+	var event struct {
+		types.OpenAIError
+		Error any `json:"error"`
+	}
+	if common.UnmarshalJsonStr(data, &event) != nil {
+		return nil
+	}
+	upstream := dto.GetOpenAIError(event.Error)
+	if upstream == nil {
+		upstream = &event.OpenAIError
+	}
+	candidate := types.WithOpenAIError(*upstream, http.StatusServiceUnavailable)
+	if isKrillStreamDisconnect(candidate) {
+		return candidate
+	}
+	return nil
 }
 
 func sendKrillStreamDisconnect(c *gin.Context, info *relaycommon.RelayInfo) error {

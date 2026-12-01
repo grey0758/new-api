@@ -9,6 +9,18 @@ import (
 	"github.com/tidwall/sjson"
 )
 
+// IsKrillChannel matches the configured direct route and the two Sub2API routes.
+func IsKrillChannel(channelID int, baseURL string) bool {
+	switch channelID {
+	case 47:
+		return isKrillCodexBaseURL(baseURL)
+	case 84, 85:
+		return isKrillSub2APIBaseURL(baseURL)
+	default:
+		return false
+	}
+}
+
 func isKrillSub2APIBaseURL(baseURL string) bool {
 	switch strings.TrimRight(baseURL, "/") {
 	case "http://sub2api-krill:8080", "https://sub2api.9gpt.net", "https://sub2api.opencodex.uk":

@@ -38,7 +38,7 @@ func TestKrillResponsesToolValidationPreservesBadRequest(t *testing.T) {
 		{"85 missing matching references", centralURL, 85, references, 400, true},
 		{"unrelated Krill error", centralURL, 85, private, 503, false},
 		{"unrelated provider", "https://other.invalid", 85, callID, 503, false},
-		{"direct endpoint", "https://api.kbsfdxc.net/codex", 47, callID, 503, false},
+		{"direct 47 missing call ID", "https://api.kbsfdxc.net/codex", 47, callID, 400, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			setupRelayRouterTestDB(t)
