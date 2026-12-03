@@ -56,6 +56,13 @@ const { Text, Title } = Typography;
 const statusMeta = {
   operational: { color: 'green', label: '正常', icon: ShieldCheck },
   cooling: { color: 'yellow', label: '当前冷却', icon: Thermometer },
+  provider_cooling: {
+    color: 'orange',
+    label: '下游隔离',
+    icon: Thermometer,
+  },
+  degraded: { color: 'red', label: '下游不可用', icon: AlertTriangle },
+  unobserved: { color: 'grey', label: '状态未知', icon: Clock3 },
   disabled: { color: 'red', label: '手动禁用', icon: AlertTriangle },
 };
 
@@ -76,7 +83,7 @@ function formatDuration(seconds) {
 }
 
 function getStatusMeta(status) {
-  return statusMeta[status] || statusMeta.operational;
+  return statusMeta[status] || statusMeta.unobserved;
 }
 
 function getEventLabel(eventType) {
@@ -261,6 +268,9 @@ const ChannelHealth = () => {
     () => [
       { type: t('正常'), value: summary?.operational || 0 },
       { type: t('当前冷却'), value: summary?.cooling || 0 },
+      { type: t('下游隔离'), value: summary?.provider_cooling || 0 },
+      { type: t('下游不可用'), value: summary?.degraded || 0 },
+      { type: t('状态未知'), value: summary?.unobserved || 0 },
       { type: t('手动禁用'), value: summary?.disabled || 0 },
     ],
     [summary, t],
@@ -319,6 +329,9 @@ const ChannelHealth = () => {
         specified: {
           [t('正常')]: '#2ca02c',
           [t('当前冷却')]: '#f5a623',
+          [t('下游隔离')]: '#e57c19',
+          [t('下游不可用')]: '#b62835',
+          [t('状态未知')]: '#8291a5',
           [t('手动禁用')]: '#d9534f',
         },
       },
@@ -1099,6 +1112,9 @@ const ChannelHealth = () => {
                 { label: t('全部状态'), value: 'all' },
                 { label: t('正常'), value: 'operational' },
                 { label: t('当前冷却'), value: 'cooling' },
+                { label: t('下游隔离'), value: 'provider_cooling' },
+                { label: t('下游不可用'), value: 'degraded' },
+                { label: t('状态未知'), value: 'unobserved' },
                 { label: t('手动禁用'), value: 'disabled' },
               ]}
             />

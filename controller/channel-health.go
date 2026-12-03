@@ -119,6 +119,7 @@ func GetChannelHealth(c *gin.Context) {
 	}
 
 	cooldowns := service.GetChannelCooldownStatuses(channelIds)
+	downstream := getKrillChannelHealth(c.Request.Context(), channels)
 	recentStats := getChannelRecentLogStats(24 * time.Hour)
 	eventStats := getChannelHealthEventStats(24 * time.Hour)
 	items := make([]channelHealthItem, 0, len(channels))
@@ -166,7 +167,7 @@ func GetChannelHealth(c *gin.Context) {
 		if recent.TotalRequests > 0 {
 			errorRate = float64(recent.ErrorRequests+events.FinalErrors) / float64(recent.TotalRequests)
 		}
-		status, reason := resolveChannelHealthStatus(channel, cooldown, recent, events, errorRate)
+		status, reason := resolveChannelHealthStatus(channel, cooldown, downstream[channel.Id])
 		incrementSummary(summary, status)
 		summary["recent_requests"] = summary["recent_requests"].(int64) + recent.TotalRequests
 		summary["recent_errors"] = summary["recent_errors"].(int64) + recent.ErrorRequests
@@ -814,18 +815,30 @@ func isChannelHealthCooldownEvent(eventType string) bool {
 	}
 }
 
-func resolveChannelHealthStatus(channel *model.Channel, cooldown service.ChannelCooldownStatus, recent channelHealthLogStat, events channelHealthEventStat, errorRate float64) (string, string) {
+func resolveChannelHealthStatus(channel *model.Channel, cooldown service.ChannelCooldownStatus, downstream string) (string, string) {
 	if channel.Status == common.ChannelStatusManuallyDisabled {
 		return "disabled", "手动禁用"
 	}
 	if channel.Status == common.ChannelStatusAutoDisabled {
 		return "disabled", "自动禁用"
 	}
+	switch downstream {
+	case "recovery_pending":
+		return "provider_cooling", "下游 Sub2API 正在隔离账号，等待恢复探测成功"
+	case "unavailable":
+		return "degraded", "下游 Sub2API 当前没有可调度账号"
+	}
 	if cooldown.CoolingDown || cooldown.ProbeRequired {
 		if cooldown.ProbeRequired {
 			return "cooling", "当前冷却中，等待主动探针恢复"
 		}
 		return "cooling", "当前冷却中"
+	}
+	if downstream == krillHealthUnknown {
+		return "unobserved", "暂时无法读取下游 Sub2API 状态"
+	}
+	if downstream == "available" {
+		return "operational", "下游 Sub2API 有可调度账号"
 	}
 	return "operational", "当前未禁用，未冷却；探针通过后显示正常"
 }
