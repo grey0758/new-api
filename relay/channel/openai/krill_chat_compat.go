@@ -23,7 +23,8 @@ func IsKrillChannel(channelID int, baseURL string) bool {
 
 func isKrillSub2APIBaseURL(baseURL string) bool {
 	switch strings.TrimRight(baseURL, "/") {
-	case "http://sub2api-krill:8080", "https://sub2api.9gpt.net", "https://sub2api.opencodex.uk":
+	case "http://sub2api-krill:8080", "http://sub2api-krill-green:8080",
+		"https://sub2api.9gpt.net", "https://sub2api.opencodex.uk":
 		return true
 	default:
 		return false
