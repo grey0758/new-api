@@ -57,7 +57,7 @@ func TestKrillTextReselectPreservesUpstreamStatus(t *testing.T) {
 	other404AtDirect47 := route{channelID: 47, baseURL: directURL, status: 404, message: "fixture endpoint missing"}
 	unknown404At47 := route{channelID: 47, baseURL: backupURL, status: 404, message: "fixture endpoint missing"}
 	cooling85 := route{channelID: 85, baseURL: centralURL, cooling: true}
-	other503 := route{channelID: 86, baseURL: centralURL, status: 503}
+	other503 := route{channelID: 87, baseURL: centralURL, status: 503}
 	wrongOrigin85 := route{channelID: 85, baseURL: "http://other.invalid", status: 503}
 	for _, tc := range []struct {
 		name         string
@@ -73,9 +73,10 @@ func TestKrillTextReselectPreservesUpstreamStatus(t *testing.T) {
 		{"available alternative settles once", responsesPath, []route{unavailable84, success47}, false, []int{84, 47}, 200},
 		{"busy backup with exhausted database candidates", responsesPath, []route{unavailable84, busy47}, false, []int{84, 47}, 503},
 		{"busy backup with exhausted cached candidates", responsesPath, []route{unavailable84, busy47}, true, []int{84, 47}, 503},
-		{"backup busy outside Krill keeps existing behavior", responsesPath, []route{other503, busy47}, true, []int{86, 47}, 500},
+		{"backup busy outside Krill keeps existing behavior", responsesPath, []route{other503, busy47}, true, []int{87, 47}, 500},
 		{"other origin keeps existing behavior", responsesPath, []route{wrongOrigin85, noRoute47}, false, []int{85, 47}, 500},
 		{"central 85 alone with exhausted channels", responsesPath, []route{unavailable85}, true, []int{85}, 503},
+		{"central 86 alone with exhausted channels", responsesPath, []route{{channelID: 86, baseURL: centralURL, status: 503}}, true, []int{86}, 503},
 		{"three attempts with database selection", responsesPath, []route{noRoute85, unavailable84, confirmedNoRoute47}, false, []int{85, 84, 47}, 503},
 		{"three attempts with cached selection", responsesPath, []route{noRoute85, unavailable84, confirmedNoRoute47}, true, []int{85, 84, 47}, 503},
 		{"both central channels unavailable before backup route failure", responsesPath, []route{unavailable85, unavailable84, confirmedNoRoute47}, false, []int{85, 84, 47}, 503},
