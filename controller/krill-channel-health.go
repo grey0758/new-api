@@ -38,6 +38,8 @@ func krillHealthGroup(channel *model.Channel) int {
 		return 8
 	case 85:
 		return 9
+	case 86:
+		return 10
 	default:
 		return 0
 	}
@@ -45,7 +47,7 @@ func krillHealthGroup(channel *model.Channel) int {
 
 func getKrillChannelHealth(ctx context.Context, channels []*model.Channel) map[int]string {
 	states := make(map[int]string)
-	ids := make([]int, 0, 2)
+	ids := make([]int, 0, 3)
 	for _, channel := range channels {
 		if channel.Status == common.ChannelStatusEnabled && krillHealthGroup(channel) != 0 {
 			ids = append(ids, channel.Id)

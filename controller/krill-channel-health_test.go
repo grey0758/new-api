@@ -13,6 +13,19 @@ import (
 	"github.com/QuantumNous/new-api/service"
 )
 
+func TestKrillChannel86UsesOnlyItsCentralGroup(t *testing.T) {
+	base := "http://sub2api-krill:8080"
+	channel := &model.Channel{Id: 86, BaseURL: &base}
+	if group := krillHealthGroup(channel); group != 10 {
+		t.Fatalf("channel 86 mapped to group %d", group)
+	}
+	unrelated := "https://other.example"
+	channel.BaseURL = &unrelated
+	if group := krillHealthGroup(channel); group != 0 {
+		t.Fatalf("sent health checks to an unrelated endpoint, group %d", group)
+	}
+}
+
 func TestFetchKrillChannelHealth(t *testing.T) {
 	for _, tc := range []struct {
 		name string

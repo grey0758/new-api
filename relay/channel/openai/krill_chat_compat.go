@@ -9,12 +9,12 @@ import (
 	"github.com/tidwall/sjson"
 )
 
-// IsKrillChannel matches the configured direct route and the two Sub2API routes.
+// IsKrillChannel matches the configured direct route and the Sub2API routes.
 func IsKrillChannel(channelID int, baseURL string) bool {
 	switch channelID {
 	case 47:
 		return isKrillCodexBaseURL(baseURL)
-	case 84, 85:
+	case 84, 85, 86:
 		return isKrillSub2APIBaseURL(baseURL)
 	default:
 		return false
