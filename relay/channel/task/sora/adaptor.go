@@ -97,6 +97,9 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 	if taskErr = relaycommon.ValidateMultipartDirect(c, info); taskErr != nil {
 		return taskErr
 	}
+	if a.videoStyle == "grsai" {
+		return a.validateGrsai(c)
+	}
 	if a.isGrokVideoAPI() {
 		return a.validateGrokVideoRequest(c)
 	}
@@ -105,6 +108,11 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 
 // EstimateBilling 根据用户请求的 seconds 和 size 计算 OtherRatios。
 func (a *TaskAdaptor) EstimateBilling(c *gin.Context, info *relaycommon.RelayInfo) map[string]float64 {
+	if a.videoStyle == "grsai" {
+		p := c.MustGet("grsai_video_request").(grsaiRequest)
+		spec := grsaiModels[p.Model]
+		return map[string]float64{"seconds": float64(p.Duration), "resolution": float64(spec.rates[p.Resolution]) / float64(spec.rates[spec.base])}
+	}
 	if a.isGrokVideoAPI() {
 		// 固定时长公开模型已把完整任务价格写入 ModelPrice，不再按秒二次相乘。
 		return nil
@@ -143,6 +151,9 @@ func (a *TaskAdaptor) EstimateBilling(c *gin.Context, info *relaycommon.RelayInf
 }
 
 func (a *TaskAdaptor) BuildRequestURL(info *relaycommon.RelayInfo) (string, error) {
+	if a.videoStyle == "grsai" {
+		return strings.TrimRight(a.baseURL, "/") + "/v1/api/generate", nil
+	}
 	if a.isGrokVideoAPI() {
 		return strings.TrimRight(a.baseURL, "/") + "/v1/videos", nil
 	}
@@ -165,6 +176,12 @@ func (a *TaskAdaptor) BuildRequestHeader(c *gin.Context, req *http.Request, info
 }
 
 func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayInfo) (io.Reader, error) {
+	if a.videoStyle == "grsai" {
+		p := c.MustGet("grsai_video_request").(grsaiRequest)
+		c.Set("grsai_video_has_reference", len(p.Videos) > 0)
+		b, err := common.Marshal(p)
+		return bytes.NewReader(b), err
+	}
 	if a.isGrokVideoAPI() {
 		return a.buildGrokVideoRequestBody(c, info)
 	}
@@ -245,6 +262,9 @@ func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayIn
 
 // DoRequest delegates to common helper.
 func (a *TaskAdaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, requestBody io.Reader) (*http.Response, error) {
+	if a.videoStyle == "grsai" {
+		c.Set("grsai_video_submitted", true)
+	}
 	return channel.DoTaskApiRequest(a, c, info, requestBody)
 }
 
@@ -256,6 +276,9 @@ func (a *TaskAdaptor) DoResponse(c *gin.Context, resp *http.Response, info *rela
 		return
 	}
 	_ = resp.Body.Close()
+	if a.videoStyle == "grsai" {
+		return a.grsaiAccepted(c, responseBody, info)
+	}
 	if a.isGrokVideoAPI() {
 		return a.doGrokVideoResponse(c, responseBody, info)
 	}
@@ -290,6 +313,10 @@ func (a *TaskAdaptor) FetchTask(baseUrl, key string, body map[string]any, proxy 
 		return nil, fmt.Errorf("invalid task_id")
 	}
 
+	if a.videoStyle == "grsai" {
+		ref, _ := body["video_reference"].(bool)
+		return a.fetchGrsai(baseUrl, key, taskID, proxy, ref)
+	}
 	uri := fmt.Sprintf("%s/v1/videos/%s", strings.TrimRight(baseUrl, "/"), taskID)
 
 	req, err := http.NewRequest(http.MethodGet, uri, nil)
@@ -352,6 +379,21 @@ func (a *TaskAdaptor) ParseTaskResult(respBody []byte) (*relaycommon.TaskInfo, e
 }
 
 func (a *TaskAdaptor) ConvertToOpenAIVideo(task *model.Task) ([]byte, error) {
+	var g grsaiVideoStatus
+	if common.Unmarshal(task.Data, &g) == nil && g.Grsai {
+		d := g.responseTask
+		d.ID = task.TaskID
+		d.TaskID = task.TaskID
+		d.Object = "video"
+		d.Model = task.Properties.OriginModelName
+		d.Status = task.Status.ToVideoStatus()
+		d.CreatedAt = task.CreatedAt
+		if task.Status == model.TaskStatusSuccess {
+			d.VideoURL = taskcommon.BuildProxyURL(task.TaskID)
+			d.CompletedAt = task.FinishTime
+		}
+		return common.Marshal(d)
+	}
 	if data, ok, err := convertGrokTaskToOpenAIVideo(task); ok || err != nil {
 		return data, err
 	}

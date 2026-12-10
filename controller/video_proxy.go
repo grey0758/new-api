@@ -61,6 +61,34 @@ func VideoProxy(c *gin.Context) {
 		videoProxyError(c, http.StatusInternalServerError, "server_error", "Failed to retrieve channel information")
 		return
 	}
+	if strings.EqualFold(strings.TrimSpace(channel.GetOtherSettings().VideoAPIStyle), "grsai") {
+		resp, err := service.ReadGrsaiVideo(c.Request.Context(), task.GetUpstreamTaskID(), c.GetHeader("Range"))
+		if err != nil {
+			videoProxyError(c, 502, "storage_error", "Video storage unavailable")
+			return
+		}
+		defer resp.Body.Close()
+		switch resp.StatusCode {
+		case 404, 410, 416:
+			c.Status(resp.StatusCode)
+			return
+		case 200, 206:
+		default:
+			videoProxyError(c, 502, "storage_error", "Video storage unavailable")
+			return
+		}
+		for _, k := range []string{"Cache-Control", "Content-Length", "Accept-Ranges", "Content-Range", "Content-Type", "ETag"} {
+			if v := resp.Header.Get(k); v != "" {
+				c.Header(k, v)
+			}
+		}
+		c.Status(resp.StatusCode)
+		_, err = io.Copy(c.Writer, resp.Body)
+		if err != nil {
+			logger.LogError(c.Request.Context(), "R2 video stream interrupted")
+		}
+		return
+	}
 	baseURL := channel.GetBaseURL()
 	if baseURL == "" {
 		baseURL = "https://api.openai.com"

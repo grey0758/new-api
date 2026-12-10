@@ -504,6 +504,25 @@ func (a *Adaptor) ConvertAudioRequest(c *gin.Context, info *relaycommon.RelayInf
 }
 
 func (a *Adaptor) ConvertImageRequest(c *gin.Context, info *relaycommon.RelayInfo, request dto.ImageRequest) (any, error) {
+	if isGrsaiImageBaseURL(info) && request.Model == "nano-banana-3" {
+		size := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(request.Size)), "×", "x")
+		var tier string
+		if raw := request.Extra["imageSize"]; len(raw) > 0 {
+			if common.Unmarshal(raw, &tier) != nil || !isKSize(tier) {
+				return nil, errors.New("nano-banana-3 supports 1K, 2K and 4K")
+			}
+			if request.Size == "" {
+				request.Size = tier
+			}
+		}
+		var w, h int
+		if size == "8k" || strings.EqualFold(request.Quality, "8k") {
+			return nil, errors.New("nano-banana-3 supports 1K, 2K and 4K")
+		}
+		if _, err := fmt.Sscanf(size, "%dx%d", &w, &h); err == nil && (w > 4096 || h > 4096) {
+			return nil, errors.New("nano-banana-3 maximum resolution is 4K")
+		}
+	}
 	switch info.RelayMode {
 	case relayconstant.RelayModeImagesGenerations:
 		if isGrsaiImageBaseURL(info) && isGrsaiNativeImageModel(request.Model) {
@@ -712,6 +731,14 @@ func addGrsaiImageShape(body map[string]any, request dto.ImageRequest) {
 		return
 	}
 	body["aspectRatio"] = grsaiAspectRatioFromImageSize(request.Model, request.Size, request.Quality)
+	switch request.Quality {
+	case "auto", "low", "medium", "high", "xhigh", "max":
+		body["quality"] = request.Quality
+	}
+	if len(request.OutputFormat) > 0 {
+		body["outputFormat"] = request.OutputFormat
+	}
+
 }
 
 func addGrsaiReferenceImages(body map[string]any, request dto.ImageRequest) {
@@ -821,7 +848,7 @@ func isGrsaiVIPImageModel(model string) bool {
 	}
 	return strings.Contains(model, "vip") ||
 		strings.Contains(model, "pro") ||
-		strings.Contains(model, "max")
+		strings.Contains(model, "max") || strings.HasSuffix(model, "-flare") || strings.HasSuffix(model, "-sunburst")
 }
 
 func isGrsaiNativeImageModel(model string) bool {
@@ -831,7 +858,7 @@ func isGrsaiNativeImageModel(model string) bool {
 func isGrsaiGPTImageModel(model string) bool {
 	model = strings.ToLower(strings.TrimSpace(model))
 	switch model {
-	case "image-2", "gpt-image-2", "gpt-image-2-pro", "gpt-image-2-vip", "gpt-image-2-max":
+	case "image-2", "gpt-image-2", "gpt-image-2-pro", "gpt-image-2-vip", "gpt-image-2-max", "gpt-image-2.5", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst", "gpt-image-2.6", "gpt-image-2.6-flare", "gpt-image-2.6-sunburst":
 		return true
 	default:
 		return false
