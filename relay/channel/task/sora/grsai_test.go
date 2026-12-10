@@ -59,6 +59,7 @@ func TestGrsaiPollChecksIdentityAndTerminalFailure(t *testing.T) {
 		valid  bool
 	}{
 		{200, `{"id":"another","status":"failed"}`, false}, {503, `{"id":"test-id","status":"failed"}`, false}, {400, `{"status":"failed","error":"apikey error"}`, false}, {200, `{"id":"test-id","status":"succeeded","results":[]}`, false}, {400, `{"id":"test-id","status":"failed","error":"policy"}`, true},
+		{400, `{"id":"test-id","status":"violation","error":"policy"}`, true},
 	} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			require.Equal(t, "GET", r.Method)

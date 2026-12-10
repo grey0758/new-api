@@ -181,7 +181,7 @@ func (a *TaskAdaptor) BuildRequestHeader(c *gin.Context, req *http.Request, info
 func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayInfo) (io.Reader, error) {
 	if a.videoStyle == "grsai" {
 		p := c.MustGet("grsai_video_request").(grsaiRequest)
-		c.Set("grsai_video_has_reference", len(p.Videos) > 0)
+		c.Set("grsai_video_has_reference", len(p.Videos) > 0 && (p.Model == "wan-3.0" || p.Model == "agnes-video-2.5"))
 		b, err := common.Marshal(p)
 		return bytes.NewReader(b), err
 	}

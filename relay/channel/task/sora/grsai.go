@@ -146,10 +146,11 @@ func grsaiRequestFromContext(c *gin.Context) (grsaiRequest, error) {
 }
 
 type grsaiReceipt struct {
-	ID      string `json:"id"`
-	Status  string `json:"status"`
-	Error   string `json:"error"`
-	Results []struct {
+	ID       string `json:"id"`
+	Status   string `json:"status"`
+	Progress int    `json:"progress"`
+	Error    string `json:"error"`
+	Results  []struct {
 		URL string `json:"url"`
 	} `json:"results"`
 	Usage struct {
@@ -212,7 +213,10 @@ func (a *TaskAdaptor) fetchGrsai(base, key, id, proxy string, withReference bool
 	switch r.Status {
 	case "queued", "running":
 		v.Status = "in_progress"
-	case "failed":
+		if r.Progress > 0 && r.Progress < 100 {
+			v.Progress = r.Progress
+		}
+	case "failed", "violation":
 		v.Status = "failed"
 		v.Error = &struct {
 			Message string `json:"message"`
