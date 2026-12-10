@@ -17,3 +17,14 @@ func TestGPT56CompletionRatio(t *testing.T) {
 		})
 	}
 }
+
+func TestGRSAICompletionPrices(t *testing.T) {
+	before := CompletionRatio2JSONString()
+	t.Cleanup(func() { _ = UpdateCompletionRatioByJSONString(before) })
+	for model, ratio := range map[string]float64{"gpt-5.6-sol": 13.0 / 2.2, "gpt-5.6-terra": 5.2 / 0.9} {
+		completionRatioMap.Set(model, ratio)
+		if got := GetCompletionRatioInfo(model); got.Locked || got.Ratio != ratio || GetCompletionRatio(model) != ratio {
+			t.Fatalf("incorrect configured price for %s: %+v", model, got)
+		}
+	}
+}

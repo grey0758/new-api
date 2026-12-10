@@ -37,7 +37,11 @@ var videoR2Client = &http.Client{Timeout: 5 * time.Minute, CheckRedirect: func(*
 const maxGrsaiVideoBytes int64 = 1 << 30
 
 func videoR2Request(ctx context.Context, method, id string, body io.Reader, length int64, headers http.Header) (*http.Response, error) {
-	data, err := os.ReadFile(os.Getenv("GRSAI_VIDEO_R2_CREDENTIALS_FILE"))
+	path := os.Getenv("GRSAI_VIDEO_R2_CREDENTIALS_FILE")
+	if path == "" {
+		path = "/data/grsai-private/r2.json"
+	}
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read video R2 credentials: %w", err)
 	}

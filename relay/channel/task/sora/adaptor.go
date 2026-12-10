@@ -92,6 +92,9 @@ func validateRemixRequest(c *gin.Context) *dto.TaskError {
 
 func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycommon.RelayInfo) (taskErr *dto.TaskError) {
 	if info.Action == constant.TaskActionRemix {
+		if a.videoStyle == "grsai" {
+			return service.TaskErrorWrapperLocal(fmt.Errorf("GRSAI does not support remix"), "invalid_request", http.StatusBadRequest)
+		}
 		return validateRemixRequest(c)
 	}
 	if taskErr = relaycommon.ValidateMultipartDirect(c, info); taskErr != nil {
