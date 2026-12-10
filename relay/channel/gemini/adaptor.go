@@ -59,6 +59,8 @@ func convertImageQualityToSize(quality string) string {
 	switch quality {
 	case "hd", "high", "2K":
 		return "2K"
+	case "4K":
+		return "4K"
 	case "standard", "medium", "low", "auto", "1K", "":
 		return "1K"
 	default:

@@ -2,6 +2,7 @@ package relay
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -37,6 +38,13 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 	err = helper.ModelMappedHelper(c, info, request)
 	if err != nil {
 		return types.NewError(err, types.ErrorCodeChannelModelMappedError, types.ErrOptionWithSkipRetry())
+	}
+	if info.ChannelId == 8 {
+		if upstream, replacement := FlowReplacementImageModel(info.OriginModelName, request); replacement {
+			info.UpstreamModelName = upstream
+			request.Model = upstream
+			normalizeFlowReplacementRequest(request, upstream)
+		}
 	}
 
 	adaptor := GetAdaptor(info.ApiType)
@@ -103,6 +111,17 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 				// replicate channel returns 201 Created when using Prefer: wait, treat it as success.
 				httpResp.StatusCode = http.StatusOK
 			} else {
+				// Only an explicit upstream pre-admission receipt permits a second
+				// provider. Timeouts and ambiguous failures can already have created
+				// an image and must retain the generated-asset no-retry guard.
+				preAdmission := false
+				if info.ChannelId == 8 || info.ChannelId == 10 {
+					body, readErr := io.ReadAll(httpResp.Body)
+					if readErr == nil {
+						preAdmission = explicitImagePreAdmissionFailure(httpResp.StatusCode, body)
+						httpResp.Body = io.NopCloser(bytes.NewReader(body))
+					}
+				}
 				if info.ApiType == constant.APITypeOpenAI && openai.IsGrsaiImageCompat(info) {
 					newAPIError = openai.GrsaiImageErrorHandler(c.Request.Context(), httpResp)
 				} else {
@@ -110,8 +129,11 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 				}
 				// reset status code 重置状态码
 				service.ResetStatusCode(newAPIError, statusCodeMappingStr)
-				if service.GeneratedAssetsEnabled() {
+				if service.GeneratedAssetsEnabled() && !preAdmission {
 					newAPIError = types.NewError(newAPIError, newAPIError.GetErrorCode(), types.ErrOptionWithSkipRetry())
+				}
+				if preAdmission {
+					c.Set("image_pre_admission_failure", true)
 				}
 				return newAPIError
 			}
@@ -223,4 +245,28 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 
 	service.PostTextConsumeQuota(c, info, usage.(*dto.Usage), logContent)
 	return nil
+}
+
+// The two trusted image gateways issue this receipt only before creating a
+// provider task. A status code, free text, or a missing outcome is insufficient.
+func explicitImagePreAdmissionFailure(status int, body []byte) bool {
+	if status != http.StatusTooManyRequests && status != http.StatusServiceUnavailable {
+		return false
+	}
+	var payload struct {
+		ExecutionOutcome string `json:"execution_outcome"`
+		FailureCode      string `json:"failure_code"`
+		Detail           struct {
+			ExecutionOutcome string `json:"execution_outcome"`
+			FailureCode      string `json:"failure_code"`
+		} `json:"detail"`
+	}
+	if json.Unmarshal(body, &payload) != nil {
+		return false
+	}
+	if payload.ExecutionOutcome == "not_started" {
+		return payload.FailureCode == "image_capacity_exceeded" || payload.FailureCode == "image_account_pool_unavailable" || payload.FailureCode == "account_unavailable"
+	}
+	return payload.Detail.ExecutionOutcome == "not_started" &&
+		(payload.Detail.FailureCode == "image_capacity_exceeded" || payload.Detail.FailureCode == "image_account_pool_unavailable" || payload.Detail.FailureCode == "account_unavailable")
 }

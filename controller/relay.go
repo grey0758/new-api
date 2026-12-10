@@ -303,19 +303,42 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		Retry:              common.GetPointer(0),
 		ExcludedChannelIds: service.GetResponsesStreamFailoverExcludedChannels(c, relayInfo.OriginModelName),
 	}
+	if relayFormat == types.RelayFormatOpenAIImage {
+		imageRequest, ok := request.(*dto.ImageRequest)
+		if ok {
+			retryParam.ChannelFilter = func(channel *model.Channel) bool {
+				if channel.Id != 8 || strings.HasPrefix(relayInfo.OriginModelName, "nano-banana-flow-") {
+					return true
+				}
+				if relayInfo.RelayMode != relayconstant.RelayModeImagesGenerations {
+					return false
+				}
+				_, supported := relay.FlowReplacementImageModel(relayInfo.OriginModelName, imageRequest)
+				return supported
+			}
+		}
+	}
 	relayInfo.RetryIndex = 0
 	relayInfo.LastError = nil
 	krillTextEndpoint := (relayFormat == types.RelayFormatOpenAIResponses && c.Request.URL.Path == "/v1/responses") ||
 		(relayFormat == types.RelayFormatOpenAI && c.Request.URL.Path == "/v1/chat/completions")
 	var krillUnavailableStatus int
 	var lastKrillModelRoute bool
+	imageFailoverMode := relayFormat == types.RelayFormatOpenAIImage && service.GeneratedAssetsEnabled()
+	maxRetries := common.RetryTimes
+	if imageFailoverMode {
+		// A trusted image gateway may explicitly reject a request before
+		// admission. Allow its lower-priority route without changing retry
+		// behavior for text, video, or ambiguous image failures.
+		maxRetries = 2
+	}
 
 	for cycle := 0; cycle < maxRelayChannelSelectionCycles(c, relayInfo); cycle++ {
 		if cycle > 0 {
 			retryParam.ResetSelectionCycle()
 			logger.LogInfo(c, fmt.Sprintf("渠道选择进入第 %d/%d 轮", cycle+1, maxRelayChannelSelectionCycles(c, relayInfo)))
 		}
-		for ; retryParam.GetRetry() <= common.RetryTimes; retryParam.IncreaseRetry() {
+		for ; retryParam.GetRetry() <= maxRetries; retryParam.IncreaseRetry() {
 			relayInfo.RetryIndex = retryParam.GetRetry()
 			channel, channelErr := getChannel(c, relayInfo, retryParam)
 			reselectResponseCode = 0
@@ -354,6 +377,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 				break
 			}
 			c.Request.Body = io.NopCloser(bodyStorage)
+			c.Set("image_pre_admission_failure", false)
 
 			switch relayFormat {
 			case types.RelayFormatOpenAIRealtime:
@@ -405,15 +429,19 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
 			processChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()), newAPIError)
 
-			if !shouldRetry(c, newAPIError, common.RetryTimes-retryParam.GetRetry(), channel.Id) {
-				if shouldStartNextRelayChannelSelectionCycle(c, relayInfo, newAPIError, cycle) {
+			imagePreAdmission := relayFormat == types.RelayFormatOpenAIImage &&
+				service.GeneratedAssetsEnabled() && (channel.Id == 8 || channel.Id == 10) &&
+				c.GetBool("image_pre_admission_failure") && !c.Writer.Written() &&
+				c.Request.Context().Err() == nil && retryParam.GetRetry() < maxRetries
+			if !imagePreAdmission && (imageFailoverMode || !shouldRetry(c, newAPIError, common.RetryTimes-retryParam.GetRetry(), channel.Id)) {
+				if !imageFailoverMode && shouldStartNextRelayChannelSelectionCycle(c, relayInfo, newAPIError, cycle) {
 					retryParam.ExcludeChannel(channel.Id)
 				}
 				break
 			}
 			retryParam.ExcludeChannel(channel.Id)
 		}
-		if !shouldStartNextRelayChannelSelectionCycle(c, relayInfo, newAPIError, cycle) {
+		if imageFailoverMode || !shouldStartNextRelayChannelSelectionCycle(c, relayInfo, newAPIError, cycle) {
 			break
 		}
 	}
