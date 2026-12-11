@@ -416,6 +416,9 @@ func (a *TaskAdaptor) FetchTask(baseUrl, key string, body map[string]any, proxy 
 	default:
 		return nil, fmt.Errorf("unknown Flow task status")
 	}
+	// The public task serves content from R2; never persist a provider URL.
+	receipt.VideoURL = ""
+	receipt.RemixedFromVideoID = ""
 	data, err = json.Marshal(receipt)
 	if err != nil {
 		return nil, err
