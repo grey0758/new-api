@@ -355,6 +355,10 @@ func (a *TaskAdaptor) DoResponse(c *gin.Context, resp *http.Response, info *rela
 		taskErr = service.TaskErrorWrapper(fmt.Errorf("task_id is empty"), "invalid_response", http.StatusInternalServerError)
 		return
 	}
+	if a.videoStyle == "flow-vnc" && (!grsaiID.MatchString(upstreamID) || (dResp.ID != "" && dResp.TaskID != "" && dResp.ID != dResp.TaskID)) {
+		taskErr = service.TaskErrorWrapper(fmt.Errorf("invalid Flow Omni task id"), "invalid_response", http.StatusBadGateway)
+		return
+	}
 
 	// 使用公开 task_xxxx ID 返回给客户端
 	dResp.ID = info.PublicTaskID
@@ -368,6 +372,9 @@ func (a *TaskAdaptor) FetchTask(baseUrl, key string, body map[string]any, proxy 
 	taskID, ok := body["task_id"].(string)
 	if !ok {
 		return nil, fmt.Errorf("invalid task_id")
+	}
+	if a.videoStyle == "flow-vnc" && !grsaiID.MatchString(taskID) {
+		return nil, fmt.Errorf("invalid Flow Omni task id")
 	}
 
 	if a.videoStyle == "grsai" {
