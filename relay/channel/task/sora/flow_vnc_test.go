@@ -37,6 +37,47 @@ func TestFlowVNCSubmissionPreservesExactContract(t *testing.T) {
 	require.Equal(t, "task_123", req.Header.Get("idempotency-key"))
 }
 
+func TestFlowVNCAcceptedAsyncTaskPersistsNumericSeconds(t *testing.T) {
+	service.InitHttpClient()
+	upstreamID := "ab65f89c-0fc3-42fa-b3ad-bd6c0ce0b836"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, http.MethodPost, r.Method)
+		require.Equal(t, "/v1/videos", r.URL.Path)
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = io.WriteString(w, `{"id":"`+upstreamID+`","object":"video","status":"queued","model":"omni-1.1-flash","seconds":10}`)
+	}))
+	defer server.Close()
+	a := &TaskAdaptor{videoStyle: "flow-vnc", apiKey: "fixture", baseURL: server.URL}
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", nil)
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{}, TaskRelayInfo: &relaycommon.TaskRelayInfo{PublicTaskID: "task_public123"}}
+	response, err := a.DoRequest(ctx, info, strings.NewReader(`{"model":"omni-1.1-flash"}`))
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, response.StatusCode)
+	id, _, taskErr := a.DoResponse(ctx, response, info)
+	require.Nil(t, taskErr)
+	require.Equal(t, upstreamID, id)
+	require.Contains(t, recorder.Body.String(), `"id":"task_public123"`)
+}
+
+func TestFlowVNCRejectedTaskKeepsStatus(t *testing.T) {
+	service.InitHttpClient()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = io.WriteString(w, `{"error":{"code":"video_vnc_combination_not_supported"}}`)
+	}))
+	defer server.Close()
+	a := &TaskAdaptor{videoStyle: "flow-vnc", apiKey: "fixture", baseURL: server.URL}
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", nil)
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{}, TaskRelayInfo: &relaycommon.TaskRelayInfo{PublicTaskID: "task_public123"}}
+	response, err := a.DoRequest(ctx, info, strings.NewReader(`{"model":"omni-1.1-flash"}`))
+	require.NoError(t, err)
+	defer response.Body.Close()
+	require.Equal(t, http.StatusUnprocessableEntity, response.StatusCode)
+}
+
 func TestFlowVNCPollNormalizesOnlyMatchingInProgressReceipt(t *testing.T) {
 	service.InitHttpClient()
 	taskID := "2d67fe28-00fd-4b38-9fdd-874f0e2ae170"
