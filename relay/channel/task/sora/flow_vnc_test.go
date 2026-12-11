@@ -103,6 +103,7 @@ func TestFlowVNCRejectsOtherVideoModelsAndReferenceInput(t *testing.T) {
 	a := &TaskAdaptor{videoStyle: "flow-vnc"}
 	for _, body := range []string{
 		`{"model":"wan-3.0","prompt":"a lake","duration":10,"resolution":"1080p","aspect_ratio":"16:9"}`,
+		`{"model":"omni-1.1-flash","prompt":"a lake","duration":4,"resolution":"1080p","aspect_ratio":"16:9"}`,
 		`{"model":"omni-1.2-flash","prompt":"a lake","duration":10,"resolution":"1080p","aspect_ratio":"16:9","reference_images":["ref_a"]}`,
 	} {
 		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
