@@ -273,6 +273,21 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		newAPIError = types.NewError(err, types.ErrorCodeModelPriceError, types.ErrOptionWithStatusCode(http.StatusBadRequest))
 		return
 	}
+	if relayFormat == types.RelayFormatOpenAIImage {
+		if imageRequest, ok := request.(*dto.ImageRequest); ok {
+			price, found, priceErr := relay.SelectedImagePrice(c.GetInt("channel_id"), relayInfo.OriginModelName, c.GetString("model_mapping"), imageRequest)
+			if priceErr != nil {
+				newAPIError = types.NewError(priceErr, types.ErrorCodeModelPriceError, types.ErrOptionWithStatusCode(http.StatusBadRequest))
+				return
+			}
+			if found {
+				priceData.ModelPrice = price
+				priceData.UsePrice = true
+				priceData.QuotaToPreConsume = int(price * common.QuotaPerUnit * priceData.GroupRatioInfo.GroupRatio)
+				relayInfo.PriceData = priceData
+			}
+		}
+	}
 
 	// common.SetContextKey(c, constant.ContextKeyTokenCountMeta, meta)
 
@@ -563,12 +578,19 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 		if !autoBan {
 			autoBanInt = 0
 		}
-		return &model.Channel{
+		initial := &model.Channel{
 			Id:      c.GetInt("channel_id"),
 			Type:    c.GetInt("channel_type"),
 			Name:    c.GetString("channel_name"),
 			AutoBan: &autoBanInt,
-		}, nil
+		}
+		if retryParam.ChannelFilter == nil || retryParam.ChannelFilter(initial) {
+			return initial, nil
+		}
+		if _, pinned := c.Get("specific_channel_id"); pinned {
+			return nil, types.NewError(errors.New("selected channel does not support this request"), types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
+		}
+		retryParam.ExcludeChannel(initial.Id)
 	}
 	unsupportedEndpointSeen := false
 	originalChannelFilter := retryParam.ChannelFilter

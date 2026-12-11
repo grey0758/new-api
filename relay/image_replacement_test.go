@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 )
 
 func TestFlowReplacementImageModel(t *testing.T) {
@@ -20,8 +21,13 @@ func TestFlowReplacementImageModel(t *testing.T) {
 		{name: "cl defaults to own tier", model: "nano-banana-2-4k-cl", want: "gemini-3.1-flash-image-square-4k"},
 		{name: "banana3 proven contract", model: "nano-banana-3", size: "16:9", quality: "2K", want: "gemini-nano-banana-3-landscape-2k"},
 		{name: "banana3 unsupported 4k", model: "nano-banana-3", size: "16:9", quality: "4K"},
+		{name: "official banana3 supported variant", model: "google/gemini-nano-banana-3", size: "16:9", quality: "2K", want: "gemini-nano-banana-3-landscape-2k"},
+		{name: "official banana3 default unsupported", model: "google/gemini-nano-banana-3"},
+		{name: "official banana21 substitution", model: "google/gemini-nano-banana-2.1", size: "2048x2048", want: "gemini-3.1-flash-image-square-2k"},
+		{name: "official flash", model: "google/gemini-3.1-flash-image", size: "4096x4096", want: "gemini-3.1-flash-image-square-4k"},
+		{name: "official pro", model: "google/gemini-3-pro-image", size: "2048x2048", want: "gemini-3.0-pro-image-square-2k"},
 		{name: "unsupported ratio", model: "nano-banana-2", size: "21:9"},
-		{name: "unknown model", model: "nano-banana-2.1"},
+		{name: "unknown model", model: "nano-banana-2.2"},
 		{name: "conflicting cl resolution", model: "nano-banana-2-2k-cl", size: "4K"},
 		{name: "tier and ratio extras", model: "nano-banana-3", size: "2K", extra: map[string]json.RawMessage{"aspectRatio": []byte(`"16:9"`)}, want: "gemini-nano-banana-3-landscape-2k"},
 	}
@@ -32,6 +38,32 @@ func TestFlowReplacementImageModel(t *testing.T) {
 				t.Fatalf("got %q/%v, want %q", got, ok, tc.want)
 			}
 		})
+	}
+}
+
+func TestSelectedImagePriceUsesActualChannelAndResolution(t *testing.T) {
+	before := ratio_setting.ModelPrice2JSONString()
+	defer func() {
+		if err := ratio_setting.UpdateModelPriceByJSONString(before); err != nil {
+			t.Fatal(err)
+		}
+	}()
+	prices := `{"gemini-3.1-flash-image-square":0.12,"gemini-3.1-flash-image-square-4k":0.30,"nano-banana-2":0.12,"gpt-image-2.6-flare":0.26}`
+	if err := ratio_setting.UpdateModelPriceByJSONString(prices); err != nil {
+		t.Fatal(err)
+	}
+	request := &dto.ImageRequest{Size: "4096x4096"}
+	flowPrice, found, err := SelectedImagePrice(8, "google/gemini-3.1-flash-image", `{"google/gemini-3.1-flash-image":"gemini-3.1-flash-image-square"}`, request)
+	if err != nil || !found || flowPrice != 0.30 {
+		t.Fatalf("Flow 4K price = %v/%v/%v", flowPrice, found, err)
+	}
+	grsPrice, found, err := SelectedImagePrice(2, "google/gemini-3.1-flash-image", `{"google/gemini-3.1-flash-image":"nano-banana-2"}`, request)
+	if err != nil || !found || grsPrice != 0.12 {
+		t.Fatalf("GRSAI fallback price = %v/%v/%v", grsPrice, found, err)
+	}
+	chatPrice, found, err := SelectedImagePrice(10, "openai/gpt-image-2.6-flare", `{"openai/gpt-image-2.6-flare":"gpt-image-2.6-flare"}`, &dto.ImageRequest{})
+	if err != nil || !found || chatPrice != 0.26 {
+		t.Fatalf("ChatGPT mapped price = %v/%v/%v", chatPrice, found, err)
 	}
 }
 

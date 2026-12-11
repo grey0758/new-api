@@ -46,6 +46,12 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 			normalizeFlowReplacementRequest(request, upstream)
 		}
 	}
+	if price, ok, priceErr := SelectedImagePrice(info.ChannelId, info.OriginModelName, c.GetString("model_mapping"), request); priceErr != nil {
+		return types.NewError(priceErr, types.ErrorCodeChannelModelMappedError, types.ErrOptionWithSkipRetry())
+	} else if ok {
+		info.PriceData.ModelPrice = price
+		info.PriceData.UsePrice = true
+	}
 
 	adaptor := GetAdaptor(info.ApiType)
 	if adaptor == nil {

@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 )
 
 // FlowReplacementImageModel selects only the Flow variants with a matching
@@ -25,7 +27,8 @@ func FlowReplacementImageModel(model string, request *dto.ImageRequest) (string,
 	base := ""
 	fixedTier := ""
 	switch model {
-	case "nano-banana-2":
+	case "nano-banana-2", "nano-banana-2.1", "google/gemini-nano-banana-2.1",
+		"google/gemini-3.1-flash-image", "google/gemini-3.1-flash-image-preview":
 		base = "gemini-3.1-flash-image"
 	case "nano-banana-2-cl":
 		base, fixedTier = "gemini-3.1-flash-image", "1k"
@@ -33,9 +36,9 @@ func FlowReplacementImageModel(model string, request *dto.ImageRequest) (string,
 		base, fixedTier = "gemini-3.1-flash-image", "2k"
 	case "nano-banana-2-4k-cl":
 		base, fixedTier = "gemini-3.1-flash-image", "4k"
-	case "nano-banana-pro":
+	case "nano-banana-pro", "google/gemini-3-pro-image", "google/gemini-3-pro-image-preview":
 		base = "gemini-3.0-pro-image"
-	case "nano-banana-3":
+	case "nano-banana-3", "google/gemini-nano-banana-3":
 		base = "gemini-nano-banana-3"
 	default:
 		return "", false
@@ -85,7 +88,7 @@ func FlowReplacementImageModel(model string, request *dto.ImageRequest) (string,
 	if aspect == "" {
 		return "", false
 	}
-	if model == "nano-banana-3" {
+	if base == "gemini-nano-banana-3" {
 		if ratio != "16:9" || tier != "2k" {
 			return "", false
 		}
@@ -96,6 +99,25 @@ func FlowReplacementImageModel(model string, request *dto.ImageRequest) (string,
 		selected += "-" + tier
 	}
 	return selected, true
+}
+
+// SelectedImagePrice uses the exact upstream variant for image billing. The
+// public model name can be shared by channels with different size tariffs.
+func SelectedImagePrice(channelID int, publicModel, modelMapping string, request *dto.ImageRequest) (float64, bool, error) {
+	if channelID != 2 && channelID != 8 && channelID != 10 {
+		return 0, false, nil
+	}
+	upstream, _, err := helper.ResolveMappedModelName(publicModel, modelMapping)
+	if err != nil {
+		return 0, false, err
+	}
+	if channelID == 8 {
+		if selected, ok := FlowReplacementImageModel(publicModel, request); ok {
+			upstream = selected
+		}
+	}
+	price, ok := ratio_setting.GetModelPrice(upstream, false)
+	return price, ok, nil
 }
 
 // ChatGPTReplacementImageRequestSupported keeps formats that the web image
