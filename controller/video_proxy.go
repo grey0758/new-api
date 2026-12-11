@@ -61,7 +61,7 @@ func VideoProxy(c *gin.Context) {
 		videoProxyError(c, http.StatusInternalServerError, "server_error", "Failed to retrieve channel information")
 		return
 	}
-	if strings.EqualFold(strings.TrimSpace(channel.GetOtherSettings().VideoAPIStyle), "grsai") {
+	if strings.EqualFold(strings.TrimSpace(channel.GetOtherSettings().VideoAPIStyle), "grsai") || strings.EqualFold(strings.TrimSpace(channel.GetOtherSettings().VideoAPIStyle), "flow-vnc") {
 		resp, err := service.ReadGrsaiVideo(c.Request.Context(), task.GetUpstreamTaskID(), c.GetHeader("Range"))
 		if err != nil {
 			videoProxyError(c, 502, "storage_error", "Video storage unavailable")
@@ -140,6 +140,9 @@ func VideoProxy(c *gin.Context) {
 		} else {
 			videoURL = fmt.Sprintf("%s/v1/videos/%s/content", baseURL, task.GetUpstreamTaskID())
 			req.Header.Set("Authorization", "Bearer "+channel.Key)
+			if strings.EqualFold(strings.TrimSpace(channel.GetOtherSettings().VideoAPIStyle), "flow-vnc") {
+				req.Header.Set("User-Agent", "huasheng-video-platform/0.1")
+			}
 		}
 	default:
 		// Video URL is stored in PrivateData.ResultURL (fallback to FailReason for old data)

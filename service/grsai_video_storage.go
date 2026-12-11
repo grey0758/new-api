@@ -76,16 +76,9 @@ func videoR2Request(ctx context.Context, method, id string, body io.Reader, leng
 // Copy only the provider's media after a matching terminal receipt. Storage
 // failures leave the task pending for another poll of the same upstream ID.
 func StoreGrsaiVideo(ctx context.Context, id, source string) error {
-	head, err := videoR2Request(ctx, http.MethodHead, id, nil, 0, nil)
-	if err != nil {
+	exists, err := videoR2ObjectExists(ctx, id)
+	if err != nil || exists {
 		return err
-	}
-	head.Body.Close()
-	if head.StatusCode == 200 {
-		return nil
-	}
-	if head.StatusCode != 404 {
-		return fmt.Errorf("video R2 lookup returned %d", head.StatusCode)
 	}
 	u, err := url.Parse(source)
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || !(strings.HasSuffix(u.Hostname(), ".aitohumanize.com") || strings.HasSuffix(u.Hostname(), ".grsai.com") || strings.HasSuffix(u.Hostname(), ".grsaiapi.com")) {
@@ -100,13 +93,66 @@ func StoreGrsaiVideo(ctx context.Context, id, source string) error {
 		return fmt.Errorf("GRSAI media download failed")
 	}
 	defer resp.Body.Close()
+	return storeVerifiedVideoResponse(ctx, id, resp)
+}
+
+func StoreFlowVideo(ctx context.Context, id, base, key, proxy string) error {
+	exists, err := videoR2ObjectExists(ctx, id)
+	if err != nil || exists {
+		return err
+	}
+	root, err := url.Parse(base)
+	if err != nil || root.Scheme != "https" || root.User != nil || root.Port() != "" || root.Hostname() != "flowapitmp.opencodex.uk" || (root.Path != "" && root.Path != "/" && root.Path != "/v1") || root.RawQuery != "" || root.Fragment != "" || key == "" {
+		return fmt.Errorf("unrecognized Flow media origin")
+	}
+	u, err := url.Parse("https://flowapitmp.opencodex.uk/v1/videos/" + url.PathEscape(id) + "/content")
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("User-Agent", "huasheng-video-platform/0.1")
+	client, err := GetHttpClientWithProxy(proxy)
+	if err != nil || client == nil {
+		return fmt.Errorf("Flow media client unavailable")
+	}
+	boundedClient := *client
+	boundedClient.Timeout = 5 * time.Minute
+	boundedClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := boundedClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("Flow media download failed")
+	}
+	defer resp.Body.Close()
+	return storeVerifiedVideoResponse(ctx, id, resp)
+}
+
+func videoR2ObjectExists(ctx context.Context, id string) (bool, error) {
+	head, err := videoR2Request(ctx, http.MethodHead, id, nil, 0, nil)
+	if err != nil {
+		return false, err
+	}
+	head.Body.Close()
+	if head.StatusCode == 200 {
+		return true, nil
+	}
+	if head.StatusCode != 404 {
+		return false, fmt.Errorf("video R2 lookup returned %d", head.StatusCode)
+	}
+	return false, nil
+}
+
+func storeVerifiedVideoResponse(ctx context.Context, id string, resp *http.Response) error {
 	if resp.StatusCode != 200 || resp.ContentLength > maxGrsaiVideoBytes {
-		return fmt.Errorf("invalid GRSAI media response %d", resp.StatusCode)
+		return fmt.Errorf("invalid video media response %d", resp.StatusCode)
 	}
 	reader := bufio.NewReader(resp.Body)
 	start, err := reader.Peek(12)
 	if err != nil || !bytes.Equal(start[4:8], []byte("ftyp")) {
-		return fmt.Errorf("GRSAI result is not an MP4")
+		return fmt.Errorf("video result is not an MP4")
 	}
 	file, err := os.CreateTemp("", "grsai-video-*.mp4")
 	if err != nil {

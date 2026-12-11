@@ -2,6 +2,8 @@ package sora
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -92,8 +94,8 @@ func validateRemixRequest(c *gin.Context) *dto.TaskError {
 
 func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycommon.RelayInfo) (taskErr *dto.TaskError) {
 	if info.Action == constant.TaskActionRemix {
-		if a.videoStyle == "grsai" {
-			return service.TaskErrorWrapperLocal(fmt.Errorf("GRSAI does not support remix"), "invalid_request", http.StatusBadRequest)
+		if a.videoStyle == "grsai" || a.videoStyle == "flow-vnc" {
+			return service.TaskErrorWrapperLocal(fmt.Errorf("this video channel does not support remix"), "invalid_request", http.StatusBadRequest)
 		}
 		return validateRemixRequest(c)
 	}
@@ -102,6 +104,30 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 	}
 	if a.videoStyle == "grsai" {
 		return a.validateGrsai(c)
+	}
+	if a.videoStyle == "flow-vnc" {
+		var body map[string]any
+		if err := common.UnmarshalBodyReusable(c, &body); err != nil {
+			return service.TaskErrorWrapperLocal(err, "invalid_request", http.StatusBadRequest)
+		}
+		for field := range body {
+			switch field {
+			case "model", "prompt", "duration", "resolution", "aspect_ratio":
+			default:
+				return service.TaskErrorWrapperLocal(fmt.Errorf("unsupported Flow Omni field"), "invalid_request", http.StatusBadRequest)
+			}
+		}
+		if body["model"] != "omni-1.1-flash" && body["model"] != "omni-1.2-flash" {
+			return service.TaskErrorWrapperLocal(fmt.Errorf("unsupported Flow Omni model"), "invalid_request", http.StatusBadRequest)
+		}
+		if body["resolution"] != "1080p" || body["aspect_ratio"] != "16:9" && body["aspect_ratio"] != "9:16" {
+			return service.TaskErrorWrapperLocal(fmt.Errorf("unsupported Flow Omni resolution or aspect"), "invalid_request", http.StatusBadRequest)
+		}
+		seconds, ok := body["duration"].(float64)
+		if !ok || seconds != float64(int(seconds)) || seconds < 3 || seconds > 15 ||
+			(body["model"] == "omni-1.1-flash" && (seconds != 4 && seconds != 10 || body["aspect_ratio"] != "16:9")) {
+			return service.TaskErrorWrapperLocal(fmt.Errorf("unsupported Flow Omni duration or aspect"), "invalid_request", http.StatusBadRequest)
+		}
 	}
 	if a.isGrokVideoAPI() {
 		return a.validateGrokVideoRequest(c)
@@ -169,6 +195,13 @@ func (a *TaskAdaptor) BuildRequestURL(info *relaycommon.RelayInfo) (string, erro
 // BuildRequestHeader sets required headers.
 func (a *TaskAdaptor) BuildRequestHeader(c *gin.Context, req *http.Request, info *relaycommon.RelayInfo) error {
 	req.Header.Set("Authorization", "Bearer "+a.apiKey)
+	if a.videoStyle == "flow-vnc" {
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("User-Agent", "huasheng-video-platform/0.1")
+		req.Header.Set("x-flow-video-backend", "vnc-copy-v1")
+		req.Header.Set("idempotency-key", info.PublicTaskID)
+		return nil
+	}
 	if a.isGrokVideoAPI() {
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("User-Agent", "OpenAI-Compatible-Client/1.0")
@@ -179,6 +212,27 @@ func (a *TaskAdaptor) BuildRequestHeader(c *gin.Context, req *http.Request, info
 }
 
 func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayInfo) (io.Reader, error) {
+	if a.videoStyle == "flow-vnc" {
+		var body map[string]any
+		if err := common.UnmarshalBodyReusable(c, &body); err != nil {
+			return nil, err
+		}
+		seconds, ok := body["duration"].(float64)
+		if !ok || seconds < 3 || seconds > 15 || seconds != float64(int(seconds)) {
+			return nil, fmt.Errorf("invalid Flow Omni duration")
+		}
+		if len(body) == 0 || body["mode"] != nil && body["mode"] != "text" {
+			return nil, fmt.Errorf("Flow Omni reference mode is unavailable")
+		}
+		body["model"] = info.UpstreamModelName
+		body["seconds"] = int(seconds)
+		body["mode"] = "text"
+		body["reference_images"] = []string{}
+		body["resolution"] = "1080p"
+		delete(body, "duration")
+		encoded, err := common.Marshal(body)
+		return bytes.NewReader(encoded), err
+	}
 	if a.videoStyle == "grsai" {
 		p := c.MustGet("grsai_video_request").(grsaiRequest)
 		c.Set("grsai_video_has_reference", len(p.Videos) > 0 && (p.Model == "wan-3.0" || p.Model == "agnes-video-2.5"))
@@ -265,7 +319,7 @@ func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayIn
 
 // DoRequest delegates to common helper.
 func (a *TaskAdaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, requestBody io.Reader) (*http.Response, error) {
-	if a.videoStyle == "grsai" {
+	if a.videoStyle == "grsai" || a.videoStyle == "flow-vnc" {
 		c.Set("grsai_video_submitted", true)
 	}
 	return channel.DoTaskApiRequest(a, c, info, requestBody)
@@ -328,12 +382,45 @@ func (a *TaskAdaptor) FetchTask(baseUrl, key string, body map[string]any, proxy 
 	}
 
 	req.Header.Set("Authorization", "Bearer "+key)
+	if a.videoStyle == "flow-vnc" {
+		req.Header.Set("User-Agent", "huasheng-video-platform/0.1")
+	}
 
 	client, err := service.GetHttpClientWithProxy(proxy)
 	if err != nil {
 		return nil, fmt.Errorf("new proxy http client failed: %w", err)
 	}
-	return client.Do(req)
+	resp, err := client.Do(req)
+	if err != nil || a.videoStyle != "flow-vnc" || resp.StatusCode != http.StatusOK {
+		return resp, err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
+	if err != nil || len(data) > 1<<20 {
+		return nil, fmt.Errorf("invalid Flow task receipt")
+	}
+	var receipt responseTask
+	if json.Unmarshal(data, &receipt) != nil || receipt.ID != taskID {
+		return nil, fmt.Errorf("Flow task receipt ID mismatch")
+	}
+	switch receipt.Status {
+	case "succeeded":
+		if err := service.StoreFlowVideo(context.Background(), taskID, baseUrl, key, proxy); err != nil {
+			return nil, err
+		}
+		receipt.Status = "completed"
+		receipt.Progress = 100
+	case "queued", "pending", "running", "processing", "in_progress":
+		receipt.Status = "in_progress"
+	case "failed", "cancelled":
+	default:
+		return nil, fmt.Errorf("unknown Flow task status")
+	}
+	data, err = json.Marshal(receipt)
+	if err != nil {
+		return nil, err
+	}
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(data)), Header: make(http.Header), ContentLength: int64(len(data))}, nil
 }
 
 func (a *TaskAdaptor) GetModelList() []string {
