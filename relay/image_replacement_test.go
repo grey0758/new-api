@@ -52,3 +52,22 @@ func TestExplicitImagePreAdmissionFailure(t *testing.T) {
 		t.Fatal("successful response cannot trigger failover")
 	}
 }
+
+func TestChatGPTReplacementImageRequestSupported(t *testing.T) {
+	for _, request := range []*dto.ImageRequest{
+		{}, {OutputFormat: json.RawMessage(`"png"`)},
+	} {
+		if !ChatGPTReplacementImageRequestSupported(request) {
+			t.Fatal("PNG request was excluded from ChatGPT2API")
+		}
+	}
+	for _, request := range []*dto.ImageRequest{
+		{OutputFormat: json.RawMessage(`"gif"`)},
+		{OutputFormat: json.RawMessage(`"svg"`)},
+		{Background: json.RawMessage(`"transparent"`)},
+	} {
+		if ChatGPTReplacementImageRequestSupported(request) {
+			t.Fatal("unsupported output was routed to ChatGPT2API")
+		}
+	}
+}

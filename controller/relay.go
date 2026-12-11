@@ -307,6 +307,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		imageRequest, ok := request.(*dto.ImageRequest)
 		if ok {
 			retryParam.ChannelFilter = func(channel *model.Channel) bool {
+				if channel.Id == 10 && !relay.ChatGPTReplacementImageRequestSupported(imageRequest) {
+					// ChatGPT2API delivers PNG; GIF/SVG requests stay on GRSAI.
+					return false
+				}
 				if channel.Id != 8 || strings.HasPrefix(relayInfo.OriginModelName, "nano-banana-flow-") {
 					return true
 				}

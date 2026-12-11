@@ -72,6 +72,13 @@ func IsGeminiModelSupportImagine(model string) bool {
 	if strings.HasPrefix(model, "nano-banana-") {
 		return true
 	}
+	// Flow2API exposes image variants as Gemini generateContent models.
+	// Keep this scoped to the two image families used by the replacement route.
+	if strings.HasPrefix(model, "gemini-3.1-flash-image-") ||
+		strings.HasPrefix(model, "gemini-3.0-pro-image-") ||
+		strings.HasPrefix(model, "gemini-nano-banana-3-") {
+		return true
+	}
 	for _, v := range geminiSettings.SupportedImagineModels {
 		if v == model {
 			return true

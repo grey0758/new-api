@@ -98,6 +98,21 @@ func FlowReplacementImageModel(model string, request *dto.ImageRequest) (string,
 	return selected, true
 }
 
+// ChatGPTReplacementImageRequestSupported keeps formats that the web image
+// gateway cannot emit on the original supplier route.
+func ChatGPTReplacementImageRequestSupported(request *dto.ImageRequest) bool {
+	if request == nil || len(request.OutputCompression) != 0 ||
+		len(request.PartialImages) != 0 || len(request.Background) != 0 {
+		return false
+	}
+	if len(request.OutputFormat) == 0 {
+		return true
+	}
+	var format string
+	return json.Unmarshal(request.OutputFormat, &format) == nil &&
+		(format == "" || strings.EqualFold(format, "png"))
+}
+
 func normalizeFlowReplacementRequest(request *dto.ImageRequest, upstreamModel string) {
 	for ratio, suffix := range map[string]string{
 		"1:1": "square", "16:9": "landscape", "9:16": "portrait",
