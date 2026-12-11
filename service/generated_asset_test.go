@@ -312,7 +312,7 @@ func TestGeneratedAssetOwnershipExpiryAndHistory(t *testing.T) {
 		SizeBytes:   int64(len(imageBytes)),
 		Width:       2,
 		Height:      3,
-		SHA256:      strings.Repeat("a", 64),
+		SHA256:      fmt.Sprintf("%x", sha256.Sum256(imageBytes)),
 		ExpiresAt:   common.GetTimestamp() + 3600,
 	}
 	require.NoError(t, db.Create(&asset).Error)
@@ -322,7 +322,10 @@ func TestGeneratedAssetOwnershipExpiryAndHistory(t *testing.T) {
 	require.ErrorIs(t, err, ErrGeneratedAssetNotFound)
 	_, err = PresignGeneratedAssetContent(c, 99, taskId)
 	require.ErrorIs(t, err, ErrGeneratedAssetNotFound)
+	_, _, err = ReadGeneratedAssetContent(c, 99, taskId)
+	require.ErrorIs(t, err, ErrGeneratedAssetNotFound)
 	require.Zero(t, store.presignCount)
+	require.Zero(t, store.getCount)
 
 	task, err := GetGeneratedAssetTask(c, 41, taskId)
 	require.NoError(t, err)
@@ -332,6 +335,19 @@ func TestGeneratedAssetOwnershipExpiryAndHistory(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, signedURL, objectKey)
 	require.Equal(t, 1, store.presignCount)
+	data, contentType, err := ReadGeneratedAssetContent(c, 41, taskId)
+	require.NoError(t, err)
+	require.Equal(t, imageBytes, data)
+	require.Equal(t, "image/png", contentType)
+	require.Equal(t, 1, store.getCount)
+
+	store.mu.Lock()
+	corrupted := store.objects[objectKey]
+	corrupted.body[0] ^= 0xff
+	store.objects[objectKey] = corrupted
+	store.mu.Unlock()
+	_, _, err = ReadGeneratedAssetContent(c, 41, taskId)
+	require.ErrorContains(t, err, "does not match metadata")
 
 	history, err := ListGeneratedAssetTasks(c, 41, 1, 20)
 	require.NoError(t, err)
@@ -345,6 +361,9 @@ func TestGeneratedAssetOwnershipExpiryAndHistory(t *testing.T) {
 	_, err = PresignGeneratedAssetContent(c, 41, taskId)
 	require.ErrorIs(t, err, ErrGeneratedAssetExpired)
 	require.Equal(t, 1, store.presignCount)
+	_, _, err = ReadGeneratedAssetContent(c, 41, taskId)
+	require.ErrorIs(t, err, ErrGeneratedAssetExpired)
+	require.Equal(t, 2, store.getCount)
 }
 
 func TestGeneratedAssetSourceURLRejectsNonPublicTargets(t *testing.T) {

@@ -30,6 +30,19 @@ func GetGeneratedImageTaskContent(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if c.Query("delivery") == "direct" {
+		data, contentType, err := service.ReadGeneratedAssetContent(c, generatedAssetUserId(c), taskId)
+		if err != nil {
+			respondGeneratedAssetError(c, err)
+			return
+		}
+		c.Header("Cache-Control", "private, no-store")
+		c.Header("Referrer-Policy", "no-referrer")
+		c.Header("X-Content-Type-Options", "nosniff")
+		c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
+		c.Data(http.StatusOK, contentType, data)
+		return
+	}
 	signedURL, err := service.PresignGeneratedAssetContent(c, generatedAssetUserId(c), taskId)
 	if err != nil {
 		respondGeneratedAssetError(c, err)

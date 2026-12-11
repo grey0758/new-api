@@ -500,21 +500,51 @@ func ListGeneratedAssetTasks(c *gin.Context, userId int, page int, pageSize int)
 }
 
 func PresignGeneratedAssetContent(c *gin.Context, userId int, taskId string) (string, error) {
-	asset, err := model.GetGeneratedAssetByTaskIdAndUser(taskId, userId)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return "", ErrGeneratedAssetNotFound
-	}
+	asset, err := getOwnedGeneratedAsset(userId, taskId)
 	if err != nil {
 		return "", err
-	}
-	if asset.ExpiresAt > 0 && asset.ExpiresAt <= common.GetTimestamp() {
-		return "", ErrGeneratedAssetExpired
 	}
 	runtime, err := getGeneratedAssetRuntime()
 	if err != nil {
 		return "", err
 	}
 	return runtime.store.PresignGet(c.Request.Context(), asset.ObjectKey, runtime.config.PresignTTL)
+}
+
+func ReadGeneratedAssetContent(c *gin.Context, userId int, taskId string) ([]byte, string, error) {
+	asset, err := getOwnedGeneratedAsset(userId, taskId)
+	if err != nil {
+		return nil, "", err
+	}
+	runtime, err := getGeneratedAssetRuntime()
+	if err != nil {
+		return nil, "", err
+	}
+	data, contentType, err := runtime.store.Get(c.Request.Context(), asset.ObjectKey)
+	if err != nil {
+		return nil, "", err
+	}
+	digest := sha256.Sum256(data)
+	if int64(len(data)) != asset.SizeBytes ||
+		!strings.EqualFold(hex.EncodeToString(digest[:]), asset.SHA256) ||
+		contentType != asset.ContentType {
+		return nil, "", errors.New("stored generated asset does not match metadata")
+	}
+	return data, asset.ContentType, nil
+}
+
+func getOwnedGeneratedAsset(userId int, taskId string) (*model.GeneratedAsset, error) {
+	asset, err := model.GetGeneratedAssetByTaskIdAndUser(taskId, userId)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrGeneratedAssetNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if asset.ExpiresAt > 0 && asset.ExpiresAt <= common.GetTimestamp() {
+		return nil, ErrGeneratedAssetExpired
+	}
+	return asset, nil
 }
 
 func generatedAssetTaskFromModel(c *gin.Context, asset model.GeneratedAsset) GeneratedAssetTask {
