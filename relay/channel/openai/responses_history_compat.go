@@ -22,18 +22,28 @@ import (
 // call_id, outputs, stored-response references, or the caller's retained history.
 // Run after both conversion and passthrough selection, before the first send.
 func PrepareResponsesHistoryBody(info *relaycommon.RelayInfo, body io.Reader) (io.Reader, error) {
-	if !usesKrillCodexHistoryCompatibility(info) {
+	krillHistory := usesKrillCodexHistoryCompatibility(info)
+	centralToolSearch := usesCentralKrillToolSearchCompatibility(info)
+	if !krillHistory && !centralToolSearch {
 		return body, nil
 	}
 	raw, err := io.ReadAll(body)
 	if err != nil {
 		return nil, err
 	}
-	normalized, err := normalizeKrillCustomToolHistory(raw)
-	if err != nil {
-		return nil, err
+	if centralToolSearch {
+		raw, err = normalizeCentralKrillToolSearchHistory(raw)
+		if err != nil {
+			return nil, err
+		}
 	}
-	return bytes.NewReader(normalized), nil
+	if krillHistory {
+		raw, err = normalizeKrillCustomToolHistory(raw)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return bytes.NewReader(raw), nil
 }
 
 func usesKrillCodexHistoryCompatibility(info *relaycommon.RelayInfo) bool {

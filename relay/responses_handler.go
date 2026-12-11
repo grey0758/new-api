@@ -2,6 +2,7 @@ package relay
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -120,6 +121,12 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 
 	requestBody, err = openai.PrepareResponsesHistoryBody(info, requestBody)
 	if err != nil {
+		if errors.Is(err, openai.ErrMalformedToolSearchHistory) {
+			return types.WithOpenAIError(types.OpenAIError{
+				Type: "invalid_request_error", Code: "invalid_tool_search_history",
+				Message: "Conversation history contains an invalid tool_search call or unpaired parser error. Repair the saved history before continuing.",
+			}, http.StatusBadRequest, types.ErrOptionWithSkipRetry(), types.ErrOptionWithPreserveUserError())
+		}
 		return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
 	}
 	requestBody, err = openai.PrepareResponsesImageBody(c, info, requestBody)
