@@ -551,6 +551,12 @@ func normalizeResponsesOutputArgumentsRaw(data json.RawMessage) ([]byte, bool) {
 	if err := json.Unmarshal(data, &output); err != nil {
 		return nil, false
 	}
+	// Client tool search arguments are JSON values. Converting an object to a
+	// string here makes the next Codex request fail its tool history validation.
+	var outputType string
+	if err := json.Unmarshal(output["type"], &outputType); err != nil || outputType == "tool_search_call" {
+		return nil, false
+	}
 
 	arguments, ok := output["arguments"]
 	if !ok || responsesOutputArgumentsIsStringOrNull(arguments) {
