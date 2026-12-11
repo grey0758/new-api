@@ -125,7 +125,7 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 		}
 		seconds, ok := body["duration"].(float64)
 		if !ok || seconds != float64(int(seconds)) || seconds < 3 || seconds > 15 ||
-			(body["model"] == "omni-1.1-flash" && (seconds != 4 && seconds != 10 || body["aspect_ratio"] != "16:9")) {
+			(body["model"] == "omni-1.1-flash" && (seconds != 10 || body["aspect_ratio"] != "16:9")) {
 			return service.TaskErrorWrapperLocal(fmt.Errorf("unsupported Flow Omni duration or aspect"), "invalid_request", http.StatusBadRequest)
 		}
 	}
