@@ -116,6 +116,51 @@ func TestNormalizeResponsesStreamArgumentsData(t *testing.T) {
 	}
 }
 
+func TestNormalizeResponsesStreamToolSearchArgumentsRemainObjects(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		payload string
+	}{
+		{
+			name:    "output item done",
+			payload: `{"type":"response.output_item.done","item":{"type":"tool_search_call","call_id":"call_1","execution":"client","arguments":{"query":"session"}}}`,
+		},
+		{
+			name:    "completed response",
+			payload: `{"type":"response.completed","response":{"output":[{"type":"tool_search_call","call_id":"call_1","execution":"client","arguments":{"query":"session"}},{"type":"function_call","call_id":"call_2","arguments":{"cmd":"pwd"}}]}}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var event map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(NormalizeResponsesStreamArgumentsData(tc.payload)), &event); err != nil {
+				t.Fatal(err)
+			}
+			var item map[string]json.RawMessage
+			if tc.name == "output item done" {
+				if err := json.Unmarshal(event["item"], &item); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				var response struct {
+					Output []map[string]json.RawMessage `json:"output"`
+				}
+				if err := json.Unmarshal(event["response"], &response); err != nil {
+					t.Fatal(err)
+				}
+				item = response.Output[0]
+				var functionArgs string
+				if err := json.Unmarshal(response.Output[1]["arguments"], &functionArgs); err != nil || functionArgs != `{"cmd":"pwd"}` {
+					t.Fatalf("function call arguments: %s, %v", response.Output[1]["arguments"], err)
+				}
+			}
+			var arguments map[string]string
+			if err := json.Unmarshal(item["arguments"], &arguments); err != nil || arguments["query"] != "session" {
+				t.Fatalf("tool search arguments: %s, %v", item["arguments"], err)
+			}
+		})
+	}
+}
+
 func TestNormalizeResponsesRequestInputArguments(t *testing.T) {
 	input := json.RawMessage(`[
 		{
