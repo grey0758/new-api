@@ -146,7 +146,7 @@ func Distribute() func(c *gin.Context) {
 							channel = nil
 						} else if preferred.Status != common.ChannelStatusEnabled {
 							service.ClearCurrentChannelAffinity(c)
-						} else if service.IsChannelCoolingDown(preferred.Id) {
+						} else if service.IsChannelCoolingDownForModel(preferred.Id, modelRequest.Model) {
 							service.ClearCurrentChannelAffinity(c)
 						} else if !channelAllowedForDistribution(c.Request.URL.Path, preferred, &unsupportedEndpointSeen) {
 							channel = nil
@@ -202,6 +202,11 @@ func Distribute() func(c *gin.Context) {
 							fallback.ResetSelectionCycle()
 							channel, selectGroup, err = service.CacheGetRandomSatisfiedChannel(fallback)
 						}
+					}
+					if channel == nil && modelRequest.Model != "" && c.GetString("studio_media_cooling_model") == modelRequest.Model && !unsupportedEndpointSeen {
+						c.Header("Retry-After", "30")
+						abortWithOpenAiMessage(c, http.StatusServiceUnavailable, "Media temporarily unavailable before dispatch", "studio_media_cooling")
+						return
 					}
 					if err != nil {
 						showGroup := usingGroup

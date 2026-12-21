@@ -112,13 +112,16 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 		}
 		for field := range body {
 			switch field {
-			case "model", "prompt", "duration", "resolution", "aspect_ratio":
+			case "model", "prompt", "duration", "resolution", "aspect_ratio", "images":
 			default:
 				return service.TaskErrorWrapperLocal(fmt.Errorf("unsupported Flow Omni field"), "invalid_request", http.StatusBadRequest)
 			}
 		}
 		if body["model"] != "omni-1.1-flash" && body["model"] != "omni-1.2-flash" {
 			return service.TaskErrorWrapperLocal(fmt.Errorf("unsupported Flow Omni model"), "invalid_request", http.StatusBadRequest)
+		}
+		if _, err := flowReferences(body); err != nil {
+			return service.TaskErrorWrapperLocal(err, "invalid_request", http.StatusBadRequest)
 		}
 		if body["resolution"] != "1080p" || body["aspect_ratio"] != "16:9" && body["aspect_ratio"] != "9:16" {
 			return service.TaskErrorWrapperLocal(fmt.Errorf("unsupported Flow Omni resolution or aspect"), "invalid_request", http.StatusBadRequest)
@@ -224,10 +227,27 @@ func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayIn
 		if len(body) == 0 || body["mode"] != nil && body["mode"] != "text" {
 			return nil, fmt.Errorf("Flow Omni reference mode is unavailable")
 		}
+		urls, err := flowReferences(body)
+		if err != nil || body["model"] != info.UpstreamModelName {
+			return nil, taskcommon.ErrReferencePreparation
+		}
 		body["model"] = info.UpstreamModelName
 		body["seconds"] = int(seconds)
 		body["mode"] = "text"
 		body["reference_images"] = []string{}
+		if len(urls) > 0 {
+			client, err := service.GetHttpClientWithProxy(info.ChannelSetting.Proxy)
+			if err != nil || client == nil {
+				return nil, taskcommon.ErrReferencePreparation
+			}
+			ids, err := a.prepareFlowReferences(c.Request.Context(), client.Transport, urls)
+			if err != nil {
+				return nil, err
+			}
+			body["mode"] = "references"
+			body["reference_images"] = ids
+		}
+		delete(body, "images")
 		body["resolution"] = "1080p"
 		delete(body, "duration")
 		encoded, err := common.Marshal(body)

@@ -652,7 +652,7 @@ func shouldRetry(c *gin.Context, openaiErr *types.NewAPIError, retryTimes int, c
 		return false
 	}
 	if service.ShouldSkipRetryAfterChannelAffinityFailure(c) {
-		if service.IsTransientRelayFailoverError(openaiErr) || service.ShouldDisableChannel(openaiErr) || service.IsChannelCoolingDown(channelId) {
+		if service.IsTransientRelayFailoverError(openaiErr) || service.ShouldDisableChannel(openaiErr) || service.IsChannelCoolingDownForModel(channelId, c.GetString("original_model")) {
 			service.ClearCurrentChannelAffinity(c)
 		} else {
 			return false
@@ -1071,7 +1071,7 @@ func shouldRetryTaskRelay(c *gin.Context, channelId int, taskErr *dto.TaskError,
 		return false
 	}
 	if service.ShouldSkipRetryAfterChannelAffinityFailure(c) {
-		if service.IsChannelCoolingDown(channelId) && shouldRetryTaskError(taskErr) {
+		if service.IsChannelCoolingDownForModel(channelId, c.GetString("original_model")) && shouldRetryTaskError(taskErr) {
 			service.ClearCurrentChannelAffinity(c)
 		} else {
 			return false

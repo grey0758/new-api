@@ -212,6 +212,9 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 
 	// 8. 构建请求体
 	requestBody, err := adaptor.BuildRequestBody(c, info)
+	if errors.Is(err, taskcommon.ErrReferencePreparation) {
+		return nil, service.TaskErrorWrapperLocal(err, "video_reference_unavailable", http.StatusBadRequest)
+	}
 	if err != nil {
 		return nil, service.TaskErrorWrapper(err, "build_request_failed", http.StatusInternalServerError)
 	}

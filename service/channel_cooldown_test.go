@@ -939,3 +939,49 @@ func TestCooldownProbeChunkHasResponsesContent(t *testing.T) {
 	require.False(t, cooldownProbeChunkHasContent([]byte(`{"type":"response.created","response":{"id":"resp_1"}}`)))
 	require.True(t, cooldownProbeChunkHasContent([]byte(`{"type":"response.output_text.delta","delta":"ok"}`)))
 }
+
+func TestOptInStudioMediaCooldown(t *testing.T) {
+	previous, enabled, redis, threshold, seconds, probe := studioMediaChannelID, common.AutomaticChannelCooldownEnabled, common.RedisEnabled, common.ChannelCooldownFailureThreshold, common.ChannelCooldownSeconds, common.ChannelCooldownProbeEnabled
+	t.Cleanup(func() {
+		ClearChannelCooldown(33)
+		ClearChannelCooldown(34)
+		studioMediaChannelID, common.AutomaticChannelCooldownEnabled, common.RedisEnabled, common.ChannelCooldownFailureThreshold, common.ChannelCooldownSeconds, common.ChannelCooldownProbeEnabled = previous, enabled, redis, threshold, seconds, probe
+	})
+	studioMediaChannelID, common.AutomaticChannelCooldownEnabled, common.RedisEnabled, common.ChannelCooldownFailureThreshold, common.ChannelCooldownSeconds, common.ChannelCooldownProbeEnabled = 33, true, false, 3, 300, false
+	image, otherImage, omni := "gpt-image-2.5", "openai/gpt-image-2.6-flare", "google/gemini-omni-1.2-flash"
+	fail := func(id int, name string, status int, actor int) {
+		ch := *types.NewChannelError(id, 1, "test-media", false, "", false)
+		up := types.NewOpenAIError(errors.New("upstream failed"), types.ErrorCodeBadResponseStatusCode, status)
+		RecordChannelFailureForCooldownWithActor(ch, up, name, actor, actor)
+	}
+	for i := 0; i < 3; i++ {
+		fail(33, image, 502, 1)
+	}
+	require.False(t, IsChannelCoolingDownForModel(33, image))
+	fail(33, omni, 502, 2)
+	require.False(t, IsChannelCoolingDownForModel(33, image))
+	fail(33, image, 502, 2)
+	require.True(t, IsChannelCoolingDownForModel(33, image))
+	require.False(t, IsChannelCoolingDownForModel(33, otherImage))
+	require.False(t, IsChannelCoolingDownForModel(33, omni))
+	require.False(t, IsChannelCoolingDown(33))
+	require.LessOrEqual(t, time.Until(mediaCooldownLocal[image][33].coolUntil), 30*time.Second)
+	require.NotEqual(t, scopedCooldownKey(channelCooldownKey(33), omni), scopedCooldownKey(channelCooldownKey(33), image))
+	e := mediaCooldownLocal[image][33]
+	e.coolUntil = time.Now().Add(-time.Second)
+	mediaCooldownLocal[image][33] = e
+	require.False(t, IsChannelCoolingDownForModel(33, image))
+	for i := 1; i <= 3; i++ {
+		fail(33, omni, 503, i)
+	}
+	require.False(t, IsChannelCoolingDownForModel(33, image))
+	require.True(t, IsChannelCoolingDownForModel(33, omni))
+	ClearChannelCooldown(33)
+	require.False(t, IsChannelCoolingDownForModel(33, omni))
+	for i := 1; i <= 3; i++ {
+		fail(33, image, 401, i)
+		fail(34, image, 502, i)
+	}
+	require.True(t, IsChannelCoolingDownForModel(33, omni))
+	require.True(t, IsChannelCoolingDownForModel(34, omni))
+}

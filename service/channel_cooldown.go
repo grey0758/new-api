@@ -88,28 +88,71 @@ const (
 	channelProbeModeContinuous = "continuous_active"
 )
 
+// Opt in only on a Studio panel with a single shared media channel. Keep
+// authorization failures and existing channel-wide cooldowns authoritative.
+// The fixed set also bounds local memory and Redis keys, independent of input.
+var studioMediaChannelID = common.GetEnvOrDefault("STUDIO_MEDIA_CHANNEL_ID", 0)
+var mediaCooldownLocal = map[string]map[int]channelCooldownEntry{
+	"gpt-image-2.5":                {},
+	"openai/gpt-image-2.6-flare":   {},
+	"google/gemini-omni-1.2-flash": {},
+}
+
+func mediaCooldownScope(channelID int, modelName string) string {
+	if channelID > 0 && channelID == studioMediaChannelID && mediaCooldownLocal[modelName] != nil {
+		return modelName
+	}
+	return ""
+}
+
+func cooldownEntries(scope string) map[int]channelCooldownEntry {
+	if scope != "" {
+		return mediaCooldownLocal[scope]
+	}
+	return channelCooldownLocal
+}
+
+func scopedCooldownKey(key, scope string) string {
+	if scope == "" {
+		return key
+	}
+	return key + ":media:" + scope
+}
+
+func IsChannelCoolingDownForModel(channelID int, modelName string) bool {
+	if IsChannelCoolingDown(channelID) {
+		return true
+	}
+	scope := mediaCooldownScope(channelID, modelName)
+	return scope != "" && isCoolingDown(channelID, scope)
+}
+
 func IsChannelCoolingDown(channelId int) bool {
+	return isCoolingDown(channelId, "")
+}
+
+func isCoolingDown(channelId int, scope string) bool {
 	if !common.AutomaticChannelCooldownEnabled || channelId <= 0 || common.ChannelCooldownSeconds <= 0 {
 		return false
 	}
-	if common.ChannelCooldownProbeEnabled && isChannelAwaitingProbe(channelId) {
+	if scope == "" && common.ChannelCooldownProbeEnabled && isChannelAwaitingProbe(channelId) {
 		return true
 	}
 	if common.RedisEnabled && common.RDB != nil {
-		ttl, err := common.RDB.TTL(context.Background(), channelCooldownKey(channelId)).Result()
+		ttl, err := common.RDB.PTTL(context.Background(), scopedCooldownKey(channelCooldownKey(channelId), scope)).Result()
 		return err == nil && ttl > 0
 	}
 	now := time.Now()
 	channelCooldownMu.Lock()
 	defer channelCooldownMu.Unlock()
-	entry, ok := channelCooldownLocal[channelId]
+	entry, ok := cooldownEntries(scope)[channelId]
 	if !ok || entry.coolUntil.IsZero() {
 		return false
 	}
 	if now.Before(entry.coolUntil) {
 		return true
 	}
-	delete(channelCooldownLocal, channelId)
+	delete(cooldownEntries(scope), channelId)
 	return false
 }
 
@@ -137,11 +180,20 @@ func RecordChannelFailureForCooldownWithActor(channelError types.ChannelError, e
 	if cooldown <= 0 {
 		return
 	}
+	scope := ""
+	if isTransientUpstreamStatusCode(err.StatusCode) {
+		scope = mediaCooldownScope(channelError.ChannelId, modelName)
+		if scope != "" {
+			// A new user request may check recovery after at most 30s.
+			// Never synthesize paid probes or replay a failed submission.
+			cooldown = min(cooldown, 30*time.Second)
+		}
+	}
 	if common.RedisEnabled && common.RDB != nil {
-		recordChannelFailureForCooldownRedis(channelError, threshold, window, cooldown, modelName, channelCooldownActorKey(userId, tokenId))
+		recordChannelFailureForCooldownRedis(channelError, threshold, window, cooldown, modelName, channelCooldownActorKey(userId, tokenId), scope)
 		return
 	}
-	recordChannelFailureForCooldownLocal(channelError, threshold, window, cooldown, modelName, channelCooldownActorKey(userId, tokenId))
+	recordChannelFailureForCooldownLocal(channelError, threshold, window, cooldown, modelName, channelCooldownActorKey(userId, tokenId), scope)
 }
 
 func shouldRecordChannelFailureForCooldown(channelError types.ChannelError, err *types.NewAPIError) bool {
@@ -486,9 +538,9 @@ func serviceShouldCooldownByStatusCode(code int) bool {
 	return code == 408 || code >= 500 || code == 401 || code == 403
 }
 
-func recordChannelFailureForCooldownRedis(channelError types.ChannelError, threshold int, window time.Duration, cooldown time.Duration, modelName string, actorKey string) {
+func recordChannelFailureForCooldownRedis(channelError types.ChannelError, threshold int, window time.Duration, cooldown time.Duration, modelName string, actorKey string, scope string) {
 	ctx := context.Background()
-	failureKey := channelCooldownFailureKey(channelError.ChannelId)
+	failureKey := scopedCooldownKey(channelCooldownFailureKey(channelError.ChannelId), scope)
 	count, err := common.RDB.Incr(ctx, failureKey).Result()
 	if err != nil {
 		common.SysError(fmt.Sprintf("channel cooldown failure counter failed: channel #%d: %s", channelError.ChannelId, err.Error()))
@@ -498,7 +550,7 @@ func recordChannelFailureForCooldownRedis(channelError types.ChannelError, thres
 		_ = common.RDB.Expire(ctx, failureKey, window).Err()
 	}
 	if actorKey != "" {
-		actorsKey := channelCooldownActorsKey(channelError.ChannelId)
+		actorsKey := scopedCooldownKey(channelCooldownActorsKey(channelError.ChannelId), scope)
 		if err := common.RDB.SAdd(ctx, actorsKey, actorKey).Err(); err != nil {
 			common.SysError(fmt.Sprintf("channel cooldown actor counter failed: channel #%d: %s", channelError.ChannelId, err.Error()))
 			return
@@ -509,7 +561,7 @@ func recordChannelFailureForCooldownRedis(channelError types.ChannelError, thres
 		return
 	}
 	if actorKey != "" {
-		actors, err := common.RDB.SCard(ctx, channelCooldownActorsKey(channelError.ChannelId)).Result()
+		actors, err := common.RDB.SCard(ctx, scopedCooldownKey(channelCooldownActorsKey(channelError.ChannelId), scope)).Result()
 		if err != nil {
 			common.SysError(fmt.Sprintf("channel cooldown actor read failed: channel #%d: %s", channelError.ChannelId, err.Error()))
 			return
@@ -518,16 +570,17 @@ func recordChannelFailureForCooldownRedis(channelError types.ChannelError, thres
 			return
 		}
 	}
-	cooldownKey := channelCooldownKey(channelError.ChannelId)
+	cooldownKey := scopedCooldownKey(channelCooldownKey(channelError.ChannelId), scope)
 	if err := common.RDB.Set(ctx, cooldownKey, "1", cooldown).Err(); err != nil {
 		common.SysError(fmt.Sprintf("channel cooldown set failed: channel #%d: %s", channelError.ChannelId, err.Error()))
 		return
 	}
-	_ = common.RDB.Del(ctx, failureKey, channelCooldownActorsKey(channelError.ChannelId)).Err()
-	probeEnabled := trackChannelCooldownProbe(channelError, modelName)
+	_ = common.RDB.Del(ctx, failureKey, scopedCooldownKey(channelCooldownActorsKey(channelError.ChannelId), scope)).Err()
+	probeEnabled := scope == "" && trackChannelCooldownProbe(channelError, modelName)
 	RecordChannelCooldownHealthEvent(ChannelHealthEventNewAPICooling, channelError.ChannelId, channelError.ChannelName, modelName, fmt.Sprintf("通道连续失败 %d 次，进入 NewAPI 渠道冷却", count), map[string]interface{}{
 		"failure_count":    count,
 		"cooldown_seconds": int64(cooldown.Seconds()),
+		"model_scope":      scope,
 	})
 	if probeEnabled {
 		RecordChannelCooldownHealthEvent(ChannelHealthEventProbeWaiting, channelError.ChannelId, channelError.ChannelName, channelCooldownProbeModel, "等待主动探针恢复", nil)
@@ -535,14 +588,14 @@ func recordChannelFailureForCooldownRedis(channelError types.ChannelError, thres
 	common.SysLog(fmt.Sprintf("通道「%s」（#%d）连续失败 %d 次，临时冷却 %s", channelError.ChannelName, channelError.ChannelId, count, cooldown.String()))
 }
 
-func recordChannelFailureForCooldownLocal(channelError types.ChannelError, threshold int, window time.Duration, cooldown time.Duration, modelName string, actorKey string) {
+func recordChannelFailureForCooldownLocal(channelError types.ChannelError, threshold int, window time.Duration, cooldown time.Duration, modelName string, actorKey string, scope string) {
 	now := time.Now()
 	var (
 		probeEnabled     bool
 		coolingTriggered bool
 	)
 	channelCooldownMu.Lock()
-	entry := channelCooldownLocal[channelError.ChannelId]
+	entry := cooldownEntries(scope)[channelError.ChannelId]
 	if entry.windowAt.IsZero() || now.Sub(entry.windowAt) > window {
 		entry.windowAt = now
 		entry.failures = 0
@@ -557,7 +610,7 @@ func recordChannelFailureForCooldownLocal(channelError types.ChannelError, thres
 	}
 	if entry.failures >= threshold {
 		if actorKey != "" && len(entry.actors) < 2 {
-			channelCooldownLocal[channelError.ChannelId] = entry
+			cooldownEntries(scope)[channelError.ChannelId] = entry
 			channelCooldownMu.Unlock()
 			return
 		}
@@ -569,18 +622,19 @@ func recordChannelFailureForCooldownLocal(channelError types.ChannelError, thres
 		entry.failures = 0
 		entry.actors = nil
 		entry.windowAt = now
-		if shouldTrackChannelCooldownProbe(channelError) {
+		if scope == "" && shouldTrackChannelCooldownProbe(channelError) {
 			entry = applyChannelCooldownProbeEntry(entry, channelError, now)
 			probeEnabled = true
 		}
 		coolingTriggered = true
 	}
-	channelCooldownLocal[channelError.ChannelId] = entry
+	cooldownEntries(scope)[channelError.ChannelId] = entry
 	channelCooldownMu.Unlock()
 	if coolingTriggered {
 		RecordChannelCooldownHealthEvent(ChannelHealthEventNewAPICooling, channelError.ChannelId, channelError.ChannelName, modelName, fmt.Sprintf("通道连续失败 %d 次，进入 NewAPI 渠道冷却", threshold), map[string]interface{}{
 			"failure_count":    threshold,
 			"cooldown_seconds": int64(cooldown.Seconds()),
+			"model_scope":      scope,
 		})
 		if probeEnabled {
 			RecordChannelCooldownHealthEvent(ChannelHealthEventProbeWaiting, channelError.ChannelId, channelError.ChannelName, channelCooldownProbeModel, "等待主动探针恢复", nil)
@@ -1065,10 +1119,21 @@ func ClearChannelCooldown(channelId int) {
 	}
 	channelCooldownMu.Lock()
 	delete(channelCooldownLocal, channelId)
+	for _, entries := range mediaCooldownLocal {
+		delete(entries, channelId)
+	}
 	channelCooldownMu.Unlock()
 	if common.RedisEnabled && common.RDB != nil {
-		ctx := context.Background()
-		_ = common.RDB.Del(ctx, channelCooldownKey(channelId), channelCooldownFailureKey(channelId), channelCooldownActorsKey(channelId)).Err()
+		keys := []string{channelCooldownKey(channelId), channelCooldownFailureKey(channelId), channelCooldownActorsKey(channelId)}
+		if channelId == studioMediaChannelID {
+			base := keys
+			for scope := range mediaCooldownLocal {
+				for _, key := range base {
+					keys = append(keys, scopedCooldownKey(key, scope))
+				}
+			}
+		}
+		_ = common.RDB.Del(context.Background(), keys...).Err()
 	}
 }
 

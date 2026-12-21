@@ -201,7 +201,7 @@ func getRandomSatisfiedChannelSkippingCooldown(param *RetryParam, group string, 
 		if err != nil || channel == nil {
 			return channel, err
 		}
-		if !IsChannelCoolingDown(channel.Id) {
+		if !IsChannelCoolingDownForModel(channel.Id, param.ModelName) {
 			if param.ChannelFilter == nil || param.ChannelFilter(channel) {
 				return channel, nil
 			}
@@ -209,6 +209,9 @@ func getRandomSatisfiedChannelSkippingCooldown(param *RetryParam, group string, 
 			param.ExcludeChannel(channel.Id)
 			retry = 0
 			continue
+		}
+		if param.Ctx != nil && mediaCooldownScope(channel.Id, param.ModelName) != "" && !IsChannelCoolingDown(channel.Id) {
+			param.Ctx.Set("studio_media_cooling_model", param.ModelName)
 		}
 		logger.LogDebug(param.Ctx, "Skipping cooling channel #%d for group %s, model %s", channel.Id, group, param.ModelName)
 		param.ExcludeChannel(channel.Id)
