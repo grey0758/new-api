@@ -88,3 +88,25 @@ func TestGrsaiReferenceSecondsUseSubmittedPrice(t *testing.T) {
 	task.PrivateData.BillingContext = &model.TaskBillingContext{ModelPrice: 0.2, GroupRatio: 1, OtherRatios: map[string]float64{"resolution": 2}, HasVideoReference: true}
 	require.Equal(t, 100+int(1.2*common.QuotaPerUnit), a.AdjustBillingOnComplete(task, nil))
 }
+
+func TestGrsaiPollBeforeFirstUpdateAndStaleFailure(t *testing.T) {
+	task := model.Task{TaskID: "local", Status: model.TaskStatusNotStart}
+	task.SetData(grsaiVideoStatus{Grsai: true})
+	a := &TaskAdaptor{}
+	body, err := a.ConvertToOpenAIVideo(&task)
+	require.NoError(t, err)
+	parsed, err := a.ParseTaskResult(body)
+	require.NoError(t, err)
+	require.Equal(t, string(model.TaskStatusQueued), parsed.Status)
+	task.Group = "studio-video-official"
+	task.Status = model.TaskStatusFailure
+	task.FailReason = "private"
+	task.Data = []byte(`{"status":"queued","task_id":"provider-id"}`)
+	body, err = a.ConvertToOpenAIVideo(&task)
+	require.NoError(t, err)
+	require.NotContains(t, string(body), "provider-id")
+	require.NotContains(t, string(body), "private")
+	parsed, err = a.ParseTaskResult(body)
+	require.NoError(t, err)
+	require.Equal(t, string(model.TaskStatusFailure), parsed.Status)
+}

@@ -348,6 +348,28 @@ func updateVideoTasks(ctx context.Context, platform constant.TaskPlatform, chann
 	return nil
 }
 
+// The upstream GRSAI adapter used to serialize NOT_START as "unknown"
+// until its first poll. A matching acknowledgement in that window is not
+// evidence of failure. Keep the last snapshot and the original timeout.
+func studioVideoAwaitingFirstPoll(task *model.Task, httpStatus int, body []byte, now int64) bool {
+	if studioMediaChannelID <= 0 || task.ChannelId != studioMediaChannelID ||
+		task.Group != "studio-video-official" || httpStatus != http.StatusOK ||
+		task.StartTime != 0 || task.FinishTime != 0 || now < task.SubmitTime || now-task.SubmitTime > 300 {
+		return false
+	}
+	switch task.Status {
+	case model.TaskStatusNotStart, model.TaskStatusSubmitted, model.TaskStatusQueued:
+	default:
+		return false
+	}
+	var receipt dto.OpenAIVideo
+	id := task.PrivateData.UpstreamTaskID
+	return id != "" && common.Unmarshal(body, &receipt) == nil &&
+		receipt.Object == "video" && receipt.ID == id && receipt.TaskID == id &&
+		receipt.Model != "" && receipt.Model == task.Properties.UpstreamModelName &&
+		receipt.Status == dto.VideoStatusUnknown && receipt.Progress == 0 && receipt.Error == nil && receipt.CompletedAt == 0
+}
+
 func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *model.Channel, taskId string, taskM map[string]*model.Task) error {
 	baseURL := constant.ChannelBaseURLs[ch.Type]
 	if ch.GetBaseURL() != "" {
@@ -400,6 +422,9 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 		return fmt.Errorf("parseTaskResult failed for task %s: %w", taskId, err)
 	}
 
+	if taskResult.Status == "" && studioVideoAwaitingFirstPoll(task, resp.StatusCode, responseBody, time.Now().Unix()) {
+		return nil
+	}
 	task.Data = redactVideoResponseBody(responseBody)
 
 	logger.LogDebug(ctx, fmt.Sprintf("updateVideoSingleTask taskResult: %+v", taskResult))

@@ -506,6 +506,12 @@ func (a *TaskAdaptor) ParseTaskResult(respBody []byte) (*relaycommon.TaskInfo, e
 }
 
 func (a *TaskAdaptor) ConvertToOpenAIVideo(task *model.Task) ([]byte, error) {
+	// A local failure or timeout can retain an older queued receipt. Do not
+	// expose stale state, provider identifiers or raw failure text to Studio.
+	if task.Group == "studio-video-official" && task.Status == model.TaskStatusFailure {
+		return common.Marshal(dto.OpenAIVideo{ID: task.TaskID, TaskID: task.TaskID, Object: "video", Model: task.Properties.OriginModelName,
+			Status: dto.VideoStatusFailed, Progress: 100, CreatedAt: task.CreatedAt, CompletedAt: task.FinishTime})
+	}
 	var g grsaiVideoStatus
 	if common.Unmarshal(task.Data, &g) == nil && g.Grsai {
 		d := g.responseTask
@@ -514,6 +520,9 @@ func (a *TaskAdaptor) ConvertToOpenAIVideo(task *model.Task) ([]byte, error) {
 		d.Object = "video"
 		d.Model = task.Properties.OriginModelName
 		d.Status = task.Status.ToVideoStatus()
+		if task.Status == model.TaskStatusNotStart {
+			d.Status = dto.VideoStatusQueued
+		}
 		d.CreatedAt = task.CreatedAt
 		if task.Status == model.TaskStatusSuccess {
 			d.VideoURL = taskcommon.BuildProxyURL(task.TaskID)
