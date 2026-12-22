@@ -104,6 +104,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	var (
 		newAPIError          *types.NewAPIError
 		reselectResponseCode int
+		planningFailures     studioPlanningFailures
 		ws                   *websocket.Conn
 	)
 
@@ -125,7 +126,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 				// A committed Responses stream already reported this failure in-band.
 				return
 			}
-			if reselectResponseCode == http.StatusNotFound {
+			if classified := planningFailures.publicError(c, newAPIError); classified != nil {
+				newAPIError = classified
+				reselectResponseCode = 0
+			} else if reselectResponseCode == http.StatusNotFound {
 				newAPIError = types.WithOpenAIError(types.OpenAIError{
 					Type: "invalid_request_error", Code: "model_not_found", Message: krillModelRouteUnavailable,
 				}, http.StatusNotFound)
@@ -339,6 +343,8 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}
 	relayInfo.RetryIndex = 0
 	relayInfo.LastError = nil
+	planningFailures.enabled = relayFormat == types.RelayFormatOpenAIResponses &&
+		c.Request.URL.Path == "/v1/responses" && relayInfo.UsingGroup == "studio-planning"
 	krillTextEndpoint := (relayFormat == types.RelayFormatOpenAIResponses && c.Request.URL.Path == "/v1/responses") ||
 		(relayFormat == types.RelayFormatOpenAI && c.Request.URL.Path == "/v1/chat/completions")
 	var krillUnavailableStatus int
@@ -430,6 +436,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
 			newAPIError = service.NormalizeResponsesHistoryIDError(newAPIError)
 			newAPIError = service.NormalizeViolationFeeError(newAPIError)
+			planningFailures.record(newAPIError)
 			relayInfo.LastError = newAPIError
 			// The first attempt uses the URL selected by the distributor.
 			krillAttempt := krillTextEndpoint && openai.IsKrillChannel(channel.Id,
