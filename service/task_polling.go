@@ -388,11 +388,16 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	if privateData.Key != "" {
 		key = privateData.Key
 	}
-	resp, err := adaptor.FetchTask(baseURL, key, map[string]any{
+	poll := map[string]any{
 		"task_id":         task.GetUpstreamTaskID(),
 		"video_reference": privateData.BillingContext != nil && privateData.BillingContext.HasVideoReference,
 		"action":          task.Action,
-	}, proxy)
+	}
+	if strings.EqualFold(strings.TrimSpace(ch.GetOtherSettings().VideoAPIStyle), "flow-vnc") {
+		poll["flow_submitted"] = task.SubmitTime
+		poll["flow_model"] = task.Properties.UpstreamModelName
+	}
+	resp, err := adaptor.FetchTask(baseURL, key, poll, proxy)
 	if err != nil {
 		return fmt.Errorf("fetchTask failed for task %s: %w", taskId, err)
 	}

@@ -2,7 +2,6 @@ package sora
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -424,40 +423,12 @@ func (a *TaskAdaptor) FetchTask(baseUrl, key string, body map[string]any, proxy 
 	if err != nil {
 		return nil, fmt.Errorf("new proxy http client failed: %w", err)
 	}
-	resp, err := client.Do(req)
-	if err != nil || a.videoStyle != "flow-vnc" || resp.StatusCode != http.StatusOK {
-		return resp, err
+	if a.videoStyle == "flow-vnc" {
+		name, _ := body["flow_model"].(string)
+		submitted, _ := body["flow_submitted"].(int64)
+		return fetchFlow(client, req, taskID, name, submitted, baseUrl, key, proxy)
 	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
-	if err != nil || len(data) > 1<<20 {
-		return nil, fmt.Errorf("invalid Flow task receipt")
-	}
-	var receipt responseTask
-	if json.Unmarshal(data, &receipt) != nil || receipt.ID != taskID {
-		return nil, fmt.Errorf("Flow task receipt ID mismatch")
-	}
-	switch receipt.Status {
-	case "succeeded":
-		if err := service.StoreFlowVideo(context.Background(), taskID, baseUrl, key, proxy); err != nil {
-			return nil, err
-		}
-		receipt.Status = "completed"
-		receipt.Progress = 100
-	case "queued", "pending", "running", "processing", "in_progress":
-		receipt.Status = "in_progress"
-	case "failed", "cancelled":
-	default:
-		return nil, fmt.Errorf("unknown Flow task status")
-	}
-	// The public task serves content from R2; never persist a provider URL.
-	receipt.VideoURL = ""
-	receipt.RemixedFromVideoID = ""
-	data, err = json.Marshal(receipt)
-	if err != nil {
-		return nil, err
-	}
-	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(data)), Header: make(http.Header), ContentLength: int64(len(data))}, nil
+	return client.Do(req)
 }
 
 func (a *TaskAdaptor) GetModelList() []string {
@@ -506,6 +477,13 @@ func (a *TaskAdaptor) ParseTaskResult(respBody []byte) (*relaycommon.TaskInfo, e
 }
 
 func (a *TaskAdaptor) ConvertToOpenAIVideo(task *model.Task) ([]byte, error) {
+	// A previous timeout sweep may have left an in-progress receipt.
+	if task.Status == model.TaskStatusFailure && omniModel(task.Properties.UpstreamModelName) {
+		var old responseTask
+		if common.Unmarshal(task.Data, &old) != nil || old.Status != "failed" && old.Status != "cancelled" {
+			return common.Marshal(dto.OpenAIVideo{ID: task.TaskID, Object: "video", Model: task.Properties.OriginModelName, Status: dto.VideoStatusFailed, Progress: 100, CreatedAt: task.CreatedAt, CompletedAt: task.FinishTime, Error: &dto.OpenAIVideoError{Code: "flow_delivery_failed", Message: "Omni video was not delivered."}})
+		}
+	}
 	// A local failure or timeout can retain an older queued receipt. Do not
 	// expose stale state, provider identifiers or raw failure text to Studio.
 	if task.Group == "studio-video-official" && task.Status == model.TaskStatusFailure {
