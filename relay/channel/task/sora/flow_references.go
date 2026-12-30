@@ -4,16 +4,19 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -23,7 +26,11 @@ import (
 )
 
 const flowOrigin = "https://flowapitmp.opencodex.uk"
-const maxStudioReferenceBytes = 5 << 20
+
+// Match the receiver's byte limit. Keep its dimension and pixel limits too.
+const maxStudioReferenceBytes = 8 << 20
+const flowReferenceBudget = 75 * time.Second
+const flowReferenceUploadTimeout = 40 * time.Second
 
 var studioReferenceURL = regexp.MustCompile(`^https://(studio1?\.open-codex\.com|pixgenhub\.com|pixgenpro\.com)/api/public-reference/[A-Za-z0-9_-]{1,128}\?variant=(original|padded)&expires=([0-9]{13})&signature=[0-9a-f]{64}$`)
 var flowReferenceID = regexp.MustCompile(`^ref_[0-9a-f]{32}$`)
@@ -64,60 +71,161 @@ func (a *TaskAdaptor) prepareFlowReferences(ctx context.Context, transport http.
 	if strings.TrimSuffix(a.baseURL, "/") != flowOrigin || a.apiKey == "" {
 		return nil, taskcommon.ErrReferencePreparation
 	}
-	ctx, cancel := context.WithTimeout(ctx, 75*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, flowReferenceBudget)
 	defer cancel()
-	client := &http.Client{Transport: transport, Timeout: 20 * time.Second,
+	readClient := &http.Client{Transport: transport, Timeout: 20 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	writeClient := *readClient
+	writeClient.Timeout = flowReferenceUploadTimeout
 	ids := make([]string, 0, len(urls))
-	for _, raw := range urls {
-		id, err := a.uploadFlowReference(ctx, client, raw)
+	for i, raw := range urls {
+		var ref flowReference
+		err := referenceStep(ctx, "source", i, len(urls), func() *referenceFault {
+			var fault *referenceFault
+			ref, fault = readReference(ctx, readClient, raw)
+			return fault
+		})
 		if err != nil {
-			// In particular, do not let url.Error include the signed source URL.
-			return nil, taskcommon.ErrReferencePreparation
+			return nil, err
+		}
+		var id string
+		err = referenceStep(ctx, "upload", i, len(urls), func() *referenceFault {
+			var fault *referenceFault
+			id, fault = a.postReference(ctx, &writeClient, ref)
+			return fault
+		})
+		if err != nil {
+			return nil, err
 		}
 		ids = append(ids, id)
 	}
 	return ids, nil
 }
 
-func (a *TaskAdaptor) uploadFlowReference(ctx context.Context, client *http.Client, raw string) (string, error) {
+type flowReference struct {
+	data          []byte
+	typ           string
+	width, height int
+}
+
+type referenceFault struct {
+	reason    string
+	status    int
+	transient bool
+}
+
+func referenceNetworkFault(err error) *referenceFault {
+	var n net.Error
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &n) && n.Timeout()) {
+		return &referenceFault{reason: "timeout", transient: true}
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) {
+		return &referenceFault{reason: "interrupted", transient: true}
+	}
+	return &referenceFault{reason: "transport"}
+}
+
+func referenceStatusFault(status int) *referenceFault {
+	return &referenceFault{reason: "http", status: status, transient: status == 502 || status == 503 || status == 504}
+}
+
+// The only POST here stores an unbilled local reference. Reuse the original
+// bytes on retry. Never repeat generation or restart previously stored slots.
+func referenceStep(ctx context.Context, stage string, slot, count int, action func() *referenceFault) error {
+	for attempt := 1; attempt <= 2; attempt++ {
+		if ctx.Err() != nil {
+			break
+		}
+		start := time.Now()
+		fault := action()
+		if fault == nil {
+			return nil
+		}
+		retry := attempt == 1 && fault.transient && ctx.Err() == nil
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < 2*time.Second {
+			retry = false
+		}
+		// No source URLs, user content, provider errors or authentication headers.
+		common.SysError(fmt.Sprintf("omni_reference stage=%s slot=%d/%d attempt=%d reason=%s status=%d elapsed_ms=%d retry=%t", stage, slot+1, count, attempt, fault.reason, fault.status, time.Since(start).Milliseconds(), retry))
+		if !retry {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return taskcommon.ErrReferencePreparation
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+	return taskcommon.ErrReferencePreparation
+}
+
+func readReference(ctx context.Context, client *http.Client, raw string) (flowReference, *referenceFault) {
+	var empty flowReference
 	get, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
 	if err != nil {
-		return "", err
+		return empty, &referenceFault{reason: "request"}
 	}
 	src, err := client.Do(get)
 	if err != nil {
-		return "", err
+		return empty, referenceNetworkFault(err)
 	}
 	defer src.Body.Close()
-	if src.StatusCode != http.StatusOK || src.ContentLength > maxStudioReferenceBytes {
-		return "", taskcommon.ErrReferencePreparation
+	if src.StatusCode != http.StatusOK {
+		return empty, referenceStatusFault(src.StatusCode)
+	}
+	if src.ContentLength > maxStudioReferenceBytes {
+		return empty, &referenceFault{reason: "size"}
 	}
 	data, err := io.ReadAll(io.LimitReader(src.Body, maxStudioReferenceBytes+1))
-	if err != nil || len(data) == 0 || len(data) > maxStudioReferenceBytes {
-		return "", taskcommon.ErrReferencePreparation
+	if err != nil {
+		return empty, referenceNetworkFault(err)
+	}
+	if len(data) == 0 || len(data) > maxStudioReferenceBytes {
+		return empty, &referenceFault{reason: "size"}
+	}
+	if src.ContentLength > 0 && int64(len(data)) != src.ContentLength {
+		return empty, &referenceFault{reason: "truncated", transient: true}
 	}
 	typ, _, err := mime.ParseMediaType(src.Header.Get("Content-Type"))
-	cfg, format, decodeErr := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || decodeErr != nil || typ != "image/"+format ||
-		(format != "png" && format != "jpeg" && format != "webp") ||
-		min(cfg.Width, cfg.Height) < 16 || max(cfg.Width, cfg.Height) > 8192 || cfg.Width*cfg.Height > 32000000 {
-		return "", taskcommon.ErrReferencePreparation
+	if err != nil {
+		return empty, &referenceFault{reason: "mime"}
 	}
+	switch typ {
+	case "image/png", "image/jpeg", "image/jpg", "image/webp", "application/octet-stream":
+	default:
+		return empty, &referenceFault{reason: "mime"}
+	}
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || (format != "png" && format != "jpeg" && format != "webp") || http.DetectContentType(data) != "image/"+format {
+		return empty, &referenceFault{reason: "format"}
+	}
+	if min(cfg.Width, cfg.Height) < 16 || max(cfg.Width, cfg.Height) > 8192 || cfg.Width*cfg.Height > 32000000 {
+		return empty, &referenceFault{reason: "dimensions"}
+	}
+	// A Studio upload can carry the browser's original label. Trust the
+	// signature and decoder only when they agree. Flow fully decodes and
+	// verifies the frame count before it issues a receipt for the same bytes.
+	return flowReference{data: data, typ: "image/" + format, width: cfg.Width, height: cfg.Height}, nil
+}
 
-	// Flow fully decodes the raw file (including frame-count validation).
+func (a *TaskAdaptor) postReference(ctx context.Context, client *http.Client, ref flowReference) (string, *referenceFault) {
+	data, typ := ref.data, ref.typ
 	post, err := http.NewRequestWithContext(ctx, http.MethodPost, flowOrigin+"/v1/videos/references", bytes.NewReader(data))
 	if err != nil {
-		return "", err
+		return "", &referenceFault{reason: "request"}
 	}
 	post.Header.Set("Authorization", "Bearer "+a.apiKey)
 	post.Header.Set("Content-Type", typ)
 	post.Header.Set("User-Agent", "huasheng-video-platform/0.1")
 	resp, err := client.Do(post)
 	if err != nil {
-		return "", err
+		return "", referenceNetworkFault(err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		return "", referenceStatusFault(resp.StatusCode)
+	}
 	var receipt struct {
 		ID     string `json:"id"`
 		Object string `json:"object"`
@@ -128,11 +236,11 @@ func (a *TaskAdaptor) uploadFlowReference(ctx context.Context, client *http.Clie
 		Hash   string `json:"sha256"`
 	}
 	reply, err := io.ReadAll(io.LimitReader(resp.Body, 4097))
-	if err != nil || resp.StatusCode != http.StatusCreated || len(reply) > 4096 || common.Unmarshal(reply, &receipt) != nil ||
+	if err != nil || len(reply) > 4096 || common.Unmarshal(reply, &receipt) != nil ||
 		receipt.Object != "video.reference" || !flowReferenceID.MatchString(receipt.ID) ||
-		receipt.Mime != typ || receipt.Width != cfg.Width || receipt.Height != cfg.Height ||
+		receipt.Mime != typ || receipt.Width != ref.width || receipt.Height != ref.height ||
 		receipt.Bytes != len(data) || receipt.Hash != fmt.Sprintf("%x", sha256.Sum256(data)) {
-		return "", taskcommon.ErrReferencePreparation
+		return "", &referenceFault{reason: "receipt"}
 	}
 	return receipt.ID, nil
 }

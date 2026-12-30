@@ -72,7 +72,7 @@ func TestFlowVNCStudioReferenceMatrix(t *testing.T) {
 				case "size":
 					resp.ContentLength = maxStudioReferenceBytes + 1
 				case "mime":
-					resp.Header.Set("Content-Type", "image/jpeg")
+					resp.Header.Set("Content-Type", "text/html")
 				case "invalid":
 					resp.Body = io.NopCloser(strings.NewReader("not image bytes"))
 				case "network":
@@ -94,7 +94,7 @@ func TestFlowVNCStudioReferenceMatrix(t *testing.T) {
 		if uploads == 2 {
 			switch fault {
 			case "upload":
-				resp.StatusCode = 502
+				resp.StatusCode = 400
 			case "bad-id":
 				receipt["id"] = "unexpected"
 			case "mismatch":
