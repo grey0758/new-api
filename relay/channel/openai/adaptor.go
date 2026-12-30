@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -549,7 +550,14 @@ func (a *Adaptor) ConvertImageRequest(c *gin.Context, info *relaycommon.RelayInf
 
 		// 写入所有非文件字段
 		if mf != nil {
+			if len(mf.Value["size"]) == 0 && request.Size != "" && system_setting.StandardImageName(info.OriginModelName) && system_setting.ImagePrimaryChannel() == info.ChannelId {
+				writer.WriteField("size", request.Size)
+			}
 			for key, values := range mf.Value {
+				if key == "size" && request.Size != "" && system_setting.StandardImageName(info.OriginModelName) && system_setting.ImagePrimaryChannel() == info.ChannelId {
+					writer.WriteField("size", request.Size)
+					continue
+				}
 				if key == "model" {
 					continue
 				}
@@ -984,6 +992,11 @@ func normalizeGrsaiRatio(ratio string) string {
 	default:
 		return ratio
 	}
+}
+
+// GrsaiHDSize translates a validated aspect ratio and tier to a VIP preset.
+func GrsaiHDSize(ratio, tier string) string {
+	return grsaiVIPSizeForRatio(ratio, grsaiResolutionTier(tier, ""))
 }
 
 func grsaiVIPSizeForRatio(ratio string, tier int) string {

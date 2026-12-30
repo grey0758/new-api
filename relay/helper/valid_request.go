@@ -210,6 +210,14 @@ func GetAndValidOpenAIImageRequest(c *gin.Context, relayMode int) (*dto.ImageReq
 			imageRequest.Quality = formData.Get("quality")
 			imageRequest.Size = formData.Get("size")
 			imageRequest.ResponseFormat = formData.Get("response_format")
+			if TieredImageRoute(imageRequest.Model) {
+				imageRequest.Extra = make(map[string]json.RawMessage)
+				for _, key := range []string{"resolution", "imageSize", "aspect_ratio", "aspectRatio"} {
+					if v := formData.Get(key); v != "" {
+						imageRequest.Extra[key], _ = common.Marshal(v)
+					}
+				}
+			}
 			if imageValue := formData.Get("image"); imageValue != "" {
 				imageRequest.Image, _ = json.Marshal(imageValue)
 			}

@@ -2,7 +2,6 @@ package relay
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -39,7 +38,11 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 	if err != nil {
 		return types.NewError(err, types.ErrorCodeChannelModelMappedError, types.ErrOptionWithSkipRetry())
 	}
-	if info.ChannelId == 8 {
+	if helper.TieredImageRoute(info.OriginModelName) {
+		if err := selectTieredImage(info, imageReq, request); err != nil {
+			return types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+		}
+	} else if !helper.TieredImageSite() && info.ChannelId == 8 {
 		if upstream, replacement := FlowReplacementImageModel(info.OriginModelName, request); replacement {
 			info.UpstreamModelName = upstream
 			request.Model = upstream
@@ -121,11 +124,12 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 				// provider. Timeouts and ambiguous failures can already have created
 				// an image and must retain the generated-asset no-retry guard.
 				preAdmission := false
-				if info.ChannelId == 8 || info.ChannelId == 10 {
+				if trustedImageReceipt(c, info, imageReq) {
 					body, readErr := io.ReadAll(httpResp.Body)
+					_ = httpResp.Body.Close()
+					httpResp.Body = io.NopCloser(bytes.NewReader(body))
 					if readErr == nil {
 						preAdmission = explicitImagePreAdmissionFailure(httpResp.StatusCode, body)
-						httpResp.Body = io.NopCloser(bytes.NewReader(body))
 					}
 				}
 				if info.ApiType == constant.APITypeOpenAI && openai.IsGrsaiImageCompat(info) {
@@ -267,7 +271,11 @@ func explicitImagePreAdmissionFailure(status int, body []byte) bool {
 			FailureCode      string `json:"failure_code"`
 		} `json:"detail"`
 	}
-	if json.Unmarshal(body, &payload) != nil {
+	if common.Unmarshal(body, &payload) != nil {
+		return false
+	}
+	if payload.ExecutionOutcome != "" && payload.Detail.ExecutionOutcome != "" &&
+		(payload.ExecutionOutcome != payload.Detail.ExecutionOutcome || payload.FailureCode != payload.Detail.FailureCode) {
 		return false
 	}
 	if payload.ExecutionOutcome == "not_started" {

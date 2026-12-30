@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -634,6 +635,9 @@ func GetUserModels(c *gin.Context) {
 				models = append(models, g)
 			}
 		}
+	}
+	if c.Query("include_aliases") != "1" {
+		models = system_setting.PublicImageCatalog(models, func(m string) string { return m })
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,

@@ -2,6 +2,7 @@ package controller
 
 import (
 	"fmt"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"net/http"
 	"time"
 
@@ -202,6 +203,9 @@ func ListModels(c *gin.Context, modelType int) {
 		}
 	}
 
+	if c.Query("include_aliases") != "1" {
+		userOpenAiModels = system_setting.PublicImageCatalog(userOpenAiModels, func(item dto.OpenAIModels) string { return item.Id })
+	}
 	switch modelType {
 	case constant.ChannelTypeAnthropic:
 		useranthropicModels := make([]dto.AnthropicModel, len(userOpenAiModels))

@@ -326,6 +326,15 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		imageRequest, ok := request.(*dto.ImageRequest)
 		if ok {
 			retryParam.ChannelFilter = func(channel *model.Channel) bool {
+				if helper.TieredImageRoute(relayInfo.OriginModelName) {
+					if retryParam.GetRetry() > 0 {
+						return channel.Id == 2 && strings.TrimRight(channel.GetBaseURL(), "/") == "https://grsaiapi.com"
+					}
+					return relay.TieredImageChannelSupported(channel.Id, relayInfo.OriginModelName, imageRequest)
+				}
+				if helper.TieredImageSite() {
+					return true
+				}
 				if channel.Id == 10 && !relay.ChatGPTReplacementImageRequestSupported(imageRequest) {
 					// ChatGPT2API delivers PNG; GIF/SVG requests stay on GRSAI.
 					return false
@@ -356,6 +365,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		// admission. Allow its lower-priority route without changing retry
 		// behavior for text, video, or ambiguous image failures.
 		maxRetries = 2
+		if helper.TieredImageRoute(relayInfo.OriginModelName) {
+			maxRetries = 1
+		}
 	}
 
 	for cycle := 0; cycle < maxRelayChannelSelectionCycles(c, relayInfo); cycle++ {
@@ -456,7 +468,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			processChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()), newAPIError)
 
 			imagePreAdmission := relayFormat == types.RelayFormatOpenAIImage &&
-				service.GeneratedAssetsEnabled() && (channel.Id == 8 || channel.Id == 10) &&
+				service.GeneratedAssetsEnabled() &&
 				c.GetBool("image_pre_admission_failure") && !c.Writer.Written() &&
 				c.Request.Context().Err() == nil && retryParam.GetRetry() < maxRetries
 			if !imagePreAdmission && (imageFailoverMode || !shouldRetry(c, newAPIError, common.RetryTimes-retryParam.GetRetry(), channel.Id)) {

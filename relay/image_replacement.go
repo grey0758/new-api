@@ -104,6 +104,10 @@ func FlowReplacementImageModel(model string, request *dto.ImageRequest) (string,
 // SelectedImagePrice uses the exact upstream variant for image billing. The
 // public model name can be shared by channels with different size tariffs.
 func SelectedImagePrice(channelID int, publicModel, modelMapping string, request *dto.ImageRequest) (float64, bool, error) {
+	// This installation sells fixed-price public aliases on both routes.
+	if helper.TieredImageSite() {
+		return 0, false, nil
+	}
 	if channelID != 2 && channelID != 8 && channelID != 10 {
 		return 0, false, nil
 	}

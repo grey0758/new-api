@@ -18,6 +18,13 @@ import (
 
 func resolvePricingModelName(c *gin.Context, info *relaycommon.RelayInfo) (string, error) {
 	pricingModelName := info.OriginModelName
+	if (info.RelayMode == relayconstant.RelayModeImagesGenerations || info.RelayMode == relayconstant.RelayModeImagesEdits) &&
+		TieredImageSite() && TieredGPTImage(pricingModelName) && pricingModelName != "gpt-image-2-vip" {
+		// Use the advertised per-image price independently of the selected provider.
+		if _, ok := ratio_setting.GetModelPrice(pricingModelName, false); ok {
+			return pricingModelName, nil
+		}
+	}
 	if info.RelayMode == relayconstant.RelayModeResponsesCompact &&
 		strings.HasSuffix(pricingModelName, ratio_setting.CompactModelSuffix) {
 		pricingModelName = strings.TrimSuffix(pricingModelName, ratio_setting.CompactModelSuffix)
